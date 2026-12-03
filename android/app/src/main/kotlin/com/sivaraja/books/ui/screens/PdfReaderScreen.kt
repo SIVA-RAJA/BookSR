@@ -17,14 +17,19 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -39,9 +44,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +59,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sivaraja.books.data.db.DBHelper
 import com.sivaraja.books.data.model.Book
 import com.sivaraja.books.ui.components.TranslationBottomSheet
+import com.sivaraja.books.ui.components.rememberBookSRTextToolbar
 import com.sivaraja.books.ui.theme.AppColors
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -134,12 +142,19 @@ fun PdfReaderScreen(
     var currentTheme by remember { mutableStateOf(PdfTheme.VANTA_DARK) }
     var layoutMode by remember { mutableStateOf(PdfLayoutMode.VERTICAL) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
 
     var showThemeSheet by remember { mutableStateOf(false) }
     var showLayoutSheet by remember { mutableStateOf(false) }
     var showGoToDialog by remember { mutableStateOf(false) }
-    var pageTextDialog by remember { mutableStateOf<String?>(null) }
+    var selectablePageText by remember { mutableStateOf<String?>(null) }
     var translateTarget by remember { mutableStateOf<String?>(null) }
+
+    val customToolbar = rememberBookSRTextToolbar { selected ->
+        selectablePageText = null
+        translateTarget = selected
+    }
 
     var sessionStart by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -246,8 +261,27 @@ fun PdfReaderScreen(
             .fillMaxSize()
             .background(Color.Black)
             .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    zoomScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
+                awaitEachGesture {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2) {
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val newScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                            zoomScale = newScale
+                            if (newScale > 1.01f) {
+                                val maxOffset = (newScale - 1f) * 600f
+                                panX = (panX + pan.x).coerceIn(-maxOffset, maxOffset)
+                                panY = (panY + pan.y).coerceIn(-maxOffset, maxOffset)
+                            } else {
+                                panX = 0f
+                                panY = 0f
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                        if (event.changes.none { it.pressed }) break
+                    }
                 }
             }
     ) {
@@ -274,7 +308,12 @@ fun PdfReaderScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { scaleX = zoomScale; scaleY = zoomScale }
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = panX
+                            translationY = panY
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -299,7 +338,12 @@ fun PdfReaderScreen(
                     state = pagerState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { scaleX = zoomScale; scaleY = zoomScale }
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = panX
+                            translationY = panY
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -361,7 +405,7 @@ fun PdfReaderScreen(
                         val extracted = withContext(Dispatchers.IO) {
                             extractPdfPageText(path, currentPage)
                         }
-                        pageTextDialog = extracted.ifBlank { "No extractable text on this page." }
+                        selectablePageText = extracted.ifBlank { "No extractable text on this page." }
                     }
                 }) {
                     Icon(Icons.Rounded.Translate, null, tint = Color.White.copy(alpha = 0.85f))
@@ -477,42 +521,60 @@ fun PdfReaderScreen(
         )
     }
 
-    pageTextDialog?.let { text ->
-        AlertDialog(
-            onDismissRequest = { pageTextDialog = null },
+    selectablePageText?.let { text ->
+        ModalBottomSheet(
+            onDismissRequest = { selectablePageText = null },
             containerColor = AppColors.Surface2,
-            title = { Text("Page $currentPage Text", color = AppColors.TextPrimary) },
-            text = {
-                Text(
-                    text = text.take(1000),
-                    color = AppColors.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 14,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    pageTextDialog = null
-                    translateTarget = text.take(800)
-                }) { Text("Translate to Tamil", color = AppColors.TextPrimary) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("PDF Page", text))
-                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                        pageTextDialog = null
-                    }) { Text("Copy", color = AppColors.TextSecondary) }
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Select Word to Copy or Translate",
+                        color = AppColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                     TextButton(onClick = {
                         val url = "https://www.google.com/search?q=${Uri.encode(text.take(200))}"
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        pageTextDialog = null
-                    }) { Text("Chrome", color = AppColors.TextSecondary) }
+                        selectablePageText = null
+                    }) {
+                        Text("Chrome", color = AppColors.TextSecondary, fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AppColors.Surface3)
+                        .padding(14.dp)
+                ) {
+                    CompositionLocalProvider(LocalTextToolbar provides customToolbar) {
+                        SelectionContainer {
+                            Text(
+                                text = text,
+                                color = AppColors.TextPrimary,
+                                fontSize = 14.sp,
+                                lineHeight = 22.sp
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     translateTarget?.let { txt ->

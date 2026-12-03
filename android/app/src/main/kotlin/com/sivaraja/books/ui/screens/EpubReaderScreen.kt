@@ -5,6 +5,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,8 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +39,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sivaraja.books.data.db.DBHelper
 import com.sivaraja.books.data.model.Book
 import com.sivaraja.books.ui.components.TranslationBottomSheet
+import com.sivaraja.books.ui.components.rememberBookSRTextToolbar
 import com.sivaraja.books.ui.theme.AppColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,7 +67,6 @@ fun EpubReaderScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val clipboard = LocalClipboardManager.current
 
     var book by remember { mutableStateOf<Book?>(null) }
     var chapters by remember { mutableStateOf<List<EpubChapter>>(emptyList()) }
@@ -75,6 +79,10 @@ fun EpubReaderScreen(
     var fontSize by remember { mutableFloatStateOf(16f) }
     var theme by remember { mutableStateOf(EpubTheme.DARK) }
     var translateTarget by remember { mutableStateOf<String?>(null) }
+
+    val customToolbar = rememberBookSRTextToolbar { selected ->
+        translateTarget = selected
+    }
 
     var sessionStart by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -136,6 +144,22 @@ fun EpubReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(theme.bg)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            val zoom = event.calculateZoom()
+                            if (zoom != 1f) {
+                                fontSize = (fontSize * zoom).coerceIn(12f, 34f)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                        if (event.changes.none { it.pressed }) break
+                    }
+                }
+            }
     ) {
         when {
             isLoading -> {
@@ -160,55 +184,57 @@ fun EpubReaderScreen(
                 val paragraphs = remember(chapter) {
                     chapter.text.split(Regex("\n\\s*\n")).filter { it.isNotBlank() }
                 }
-                SelectionContainer {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 86.dp, bottom = 110.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { showControls = !showControls }
-                    ) {
-                        item(key = "header") {
-                            Text(
-                                text = chapter.title,
-                                color = theme.fg,
-                                fontSize = (fontSize + 4).sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        itemsIndexed(paragraphs, key = { idx, _ -> idx }) { _, para ->
-                            Text(
-                                text = para,
-                                color = theme.fg,
-                                fontSize = fontSize.sp,
-                                lineHeight = (fontSize * 1.75f).sp,
-                                fontFamily = FontFamily.Serif
-                            )
-                        }
-                        item(key = "footer") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                OutlinedButton(
-                                    onClick = { goToChapter(currentChapter - 1) },
-                                    enabled = currentChapter > 1
+                CompositionLocalProvider(LocalTextToolbar provides customToolbar) {
+                    SelectionContainer {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 86.dp, bottom = 110.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { showControls = !showControls }
+                        ) {
+                            item(key = "header") {
+                                Text(
+                                    text = chapter.title,
+                                    color = theme.fg,
+                                    fontSize = (fontSize + 4).sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            itemsIndexed(paragraphs, key = { idx, _ -> idx }) { _, para ->
+                                Text(
+                                    text = para,
+                                    color = theme.fg,
+                                    fontSize = fontSize.sp,
+                                    lineHeight = (fontSize * 1.75f).sp,
+                                    fontFamily = FontFamily.Serif
+                                )
+                            }
+                            item(key = "footer") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(Icons.Rounded.ChevronLeft, null)
-                                    Text("Prev")
-                                }
-                                OutlinedButton(
-                                    onClick = { goToChapter(currentChapter + 1) },
-                                    enabled = currentChapter < chapters.size
-                                ) {
-                                    Text("Next")
-                                    Icon(Icons.Rounded.ChevronRight, null)
+                                    OutlinedButton(
+                                        onClick = { goToChapter(currentChapter - 1) },
+                                        enabled = currentChapter > 1
+                                    ) {
+                                        Icon(Icons.Rounded.ChevronLeft, null)
+                                        Text("Prev")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { goToChapter(currentChapter + 1) },
+                                        enabled = currentChapter < chapters.size
+                                    ) {
+                                        Text("Next")
+                                        Icon(Icons.Rounded.ChevronRight, null)
+                                    }
                                 }
                             }
                         }
@@ -252,18 +278,6 @@ fun EpubReaderScreen(
                             fontSize = 10.sp
                         )
                     }
-                }
-                IconButton(onClick = { fontSize = (fontSize - 1f).coerceIn(12f, 28f) }) {
-                    Icon(Icons.Rounded.TextDecrease, null, tint = theme.fg.copy(alpha = 0.8f))
-                }
-                IconButton(onClick = { fontSize = (fontSize + 1f).coerceIn(12f, 28f) }) {
-                    Icon(Icons.Rounded.TextIncrease, null, tint = theme.fg.copy(alpha = 0.8f))
-                }
-                IconButton(onClick = {
-                    val clipText = clipboard.getText()?.text
-                    translateTarget = if (!clipText.isNullOrBlank()) clipText else chapters.getOrNull(currentChapter - 1)?.text?.take(300)
-                }) {
-                    Icon(Icons.Rounded.Translate, null, tint = theme.fg.copy(alpha = 0.8f))
                 }
                 IconButton(onClick = {
                     theme = EpubTheme.entries[(theme.ordinal + 1) % EpubTheme.entries.size]
