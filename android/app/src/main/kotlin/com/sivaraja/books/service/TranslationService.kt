@@ -7,7 +7,9 @@ import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 class TranslationService private constructor() {
     companion object {
@@ -24,19 +26,19 @@ class TranslationService private constructor() {
             .build()
     )
 
-    suspend fun isModelDownloaded(): Boolean {
-        return modelManager.isModelDownloaded(tamilModel).await()
+    suspend fun isModelDownloaded(): Boolean = withContext(Dispatchers.IO) {
+        modelManager.isModelDownloaded(tamilModel).await()
     }
 
-    suspend fun downloadModel() {
-        // Allow both Wi-Fi and cellular data
+    suspend fun downloadModel() = withContext(Dispatchers.IO) {
+        // Allow Wi-Fi, Hotspot, and Cellular data
         val conditions = DownloadConditions.Builder().build()
-        modelManager.download(tamilModel, conditions).await()
+        translator.downloadModelIfNeeded(conditions).await()
     }
 
-    suspend fun translate(text: String): String {
+    suspend fun translate(text: String): String = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return ""
-        return translator.translate(trimmed).await()
+        if (trimmed.isEmpty()) return@withContext ""
+        translator.translate(trimmed).await()
     }
 }

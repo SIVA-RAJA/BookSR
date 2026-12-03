@@ -94,8 +94,10 @@ fun TranslationBottomSheet(
         }
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = AppColors.Surface2,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
@@ -231,7 +233,7 @@ fun TranslationBottomSheet(
                                     isDownloading = true
                                     errorMsg = null
                                     try {
-                                        withTimeout(60_000L) {
+                                        withTimeout(120_000L) {
                                             TranslationService.instance.downloadModel()
                                         }
                                         isModelDownloaded = true

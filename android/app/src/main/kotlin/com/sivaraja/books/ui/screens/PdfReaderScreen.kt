@@ -292,7 +292,10 @@ fun PdfReaderScreen(
     fun handlePageLongPress(pageIdx: Int, normX: Float, normY: Float) {
         scope.launch {
             val words = wordCache[pageIdx] ?: run {
-                val doc = pdDoc ?: return@launch
+                val doc = pdDoc ?: book?.filePath?.let { p ->
+                    withContext(Dispatchers.IO) { runCatching { PDDocument.load(File(p)) }.getOrNull() }
+                        ?.also { pdDoc = it }
+                } ?: return@launch
                 val extracted = extractPageWords(doc, pageIdx + 1, textMutex)
                 wordCache[pageIdx] = extracted
                 extracted
@@ -501,7 +504,7 @@ fun PdfReaderScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Color(0xFF141414))
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.FormatQuote, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
@@ -511,11 +514,39 @@ fun PdfReaderScreen(
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { clearSelection() }, modifier = Modifier.size(26.dp)) {
+                        // Shrink / Extend selection by words
+                        val wordsCount = wordCache[selectedPageIdx]?.size ?: 0
+                        IconButton(
+                            onClick = {
+                                val lo = minOf(selectionStartWordIdx, selectionEndWordIdx)
+                                val hi = maxOf(selectionStartWordIdx, selectionEndWordIdx)
+                                if (hi > lo) {
+                                    selectionStartWordIdx = lo
+                                    selectionEndWordIdx = hi - 1
+                                }
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Rounded.Remove, "Shrink selection", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                val hi = maxOf(selectionStartWordIdx, selectionEndWordIdx)
+                                val lo = minOf(selectionStartWordIdx, selectionEndWordIdx)
+                                if (hi + 1 < wordsCount) {
+                                    selectionStartWordIdx = lo
+                                    selectionEndWordIdx = hi + 1
+                                }
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, "Extend selection", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(onClick = { clearSelection() }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Rounded.Close, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
                         }
                     }
@@ -606,7 +637,12 @@ fun PdfReaderScreen(
     }
 
     if (showThemeSheet) {
-        ModalBottomSheet(onDismissRequest = { showThemeSheet = false }, containerColor = AppColors.Surface2) {
+        val themeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showThemeSheet = false },
+            sheetState = themeSheetState,
+            containerColor = AppColors.Surface2
+        ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text("Reading Theme", color = AppColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
@@ -623,7 +659,12 @@ fun PdfReaderScreen(
     }
 
     if (showLayoutSheet) {
-        ModalBottomSheet(onDismissRequest = { showLayoutSheet = false }, containerColor = AppColors.Surface2) {
+        val layoutSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showLayoutSheet = false },
+            sheetState = layoutSheetState,
+            containerColor = AppColors.Surface2
+        ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text("Page Layout Mode", color = AppColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
@@ -788,12 +829,15 @@ private suspend fun extractPageWords(
     mutex.withLock {
         runCatching {
             val page = doc.getPage(pageNumber - 1)
-            val mediaBox = page.mediaBox
-            val pageW = mediaBox.width.coerceAtLeast(1f)
-            val pageH = mediaBox.height.coerceAtLeast(1f)
+            val box = page.cropBox ?: page.mediaBox
+            val pageW = box.width.coerceAtLeast(1f)
+            val pageH = box.height.coerceAtLeast(1f)
             val words = mutableListOf<PdfWordBox>()
 
             val stripper = object : PDFTextStripper() {
+                init {
+                    sortByPosition = true
+                }
                 override fun writeString(text: String, textPositions: List<TextPosition>) {
                     if (textPositions.isEmpty()) return
                     var start = 0
