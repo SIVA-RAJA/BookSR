@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -285,7 +286,7 @@ fun EpubReaderScreen(
                     Icon(theme.icon, null, tint = theme.fg.copy(alpha = 0.8f))
                 }
                 IconButton(onClick = { showToc = true }) {
-                    Icon(Icons.Rounded.List, null, tint = theme.fg.copy(alpha = 0.8f))
+                    Icon(Icons.AutoMirrored.Rounded.List, null, tint = theme.fg.copy(alpha = 0.8f))
                 }
             }
         }
@@ -417,7 +418,7 @@ private fun parseEpubChapters(filePath: String): List<EpubChapter> {
             val html = zip.getInputStream(entry).bufferedReader().readText()
             val parsed = Jsoup.parse(html)
             val heading = parsed.selectFirst("h1, h2, h3, title")?.text()?.trim()
-            val bodyText = parsed.body()?.wholeText()?.replace(Regex("\n{3,}"), "\n\n")?.trim() ?: ""
+            val bodyText = parsed.body().wholeText().replace(Regex("\n{3,}"), "\n\n").trim()
             if (bodyText.isNotEmpty()) {
                 chapters.add(
                     EpubChapter(

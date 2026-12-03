@@ -3,33 +3,31 @@ package com.sivaraja.books.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.pdf.PdfRenderer
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -38,17 +36,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,16 +60,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sivaraja.books.data.db.DBHelper
 import com.sivaraja.books.data.model.Book
 import com.sivaraja.books.ui.components.TranslationBottomSheet
-import com.sivaraja.books.ui.components.rememberBookSRTextToolbar
 import com.sivaraja.books.ui.theme.AppColors
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 enum class PdfTheme(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     VANTA_DARK("Vanta Dark", Icons.Rounded.DarkMode),
@@ -81,6 +83,14 @@ enum class PdfLayoutMode(val label: String) {
     VERTICAL("Vertical Continuous"),
     PAGE_TURN("Page Snap Turn")
 }
+
+private data class PdfWordBox(
+    val text: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
 
 private val vantaDarkFilter = ColorFilter.colorMatrix(
     ColorMatrix(
@@ -125,14 +135,16 @@ fun PdfReaderScreen(
     val db = remember { DBHelper.getInstance(context) }
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
 
     var book by remember { mutableStateOf<Book?>(null) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
+    var pdDoc by remember { mutableStateOf<PDDocument?>(null) }
     val renderMutex = remember { Mutex() }
-    val pageCache = remember {
-        object : LruCache<Int, Bitmap>(24) {}
-    }
+    val textMutex = remember { Mutex() }
+    val pageCache = remember { object : LruCache<Int, Bitmap>(24) {} }
+    val wordCache = remember { mutableMapOf<Int, List<PdfWordBox>>() }
 
     var totalPages by remember { mutableIntStateOf(0) }
     var currentPage by remember { mutableIntStateOf(1) }
@@ -148,12 +160,24 @@ fun PdfReaderScreen(
     var showThemeSheet by remember { mutableStateOf(false) }
     var showLayoutSheet by remember { mutableStateOf(false) }
     var showGoToDialog by remember { mutableStateOf(false) }
-    var selectablePageText by remember { mutableStateOf<String?>(null) }
+
+    // In-page word selection state
+    var selectedPageIdx by remember { mutableIntStateOf(-1) }
+    var selectionStartWordIdx by remember { mutableIntStateOf(-1) }
+    var selectionEndWordIdx by remember { mutableIntStateOf(-1) }
     var translateTarget by remember { mutableStateOf<String?>(null) }
 
-    val customToolbar = rememberBookSRTextToolbar { selected ->
-        selectablePageText = null
-        translateTarget = selected
+    val selectedText = remember(selectedPageIdx, selectionStartWordIdx, selectionEndWordIdx, wordCache.size) {
+        if (selectedPageIdx < 0 || selectionStartWordIdx < 0) null
+        else {
+            val words = wordCache[selectedPageIdx]
+            if (words.isNullOrEmpty()) null
+            else {
+                val lo = minOf(selectionStartWordIdx, selectionEndWordIdx).coerceIn(0, words.lastIndex)
+                val hi = maxOf(selectionStartWordIdx, selectionEndWordIdx).coerceIn(0, words.lastIndex)
+                words.subList(lo, hi + 1).joinToString(" ") { it.text }.trim().ifEmpty { null }
+            }
+        }
     }
 
     var sessionStart by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -176,6 +200,7 @@ fun PdfReaderScreen(
             recordTime()
             runCatching { renderer?.close() }
             runCatching { pfd?.close() }
+            runCatching { pdDoc?.close() }
         }
     }
 
@@ -199,6 +224,8 @@ fun PdfReaderScreen(
                 renderer = r
                 totalPages = r.pageCount
                 currentPage = if (loaded.currentPage > 0) loaded.currentPage.coerceIn(1, r.pageCount) else 1
+                // Open PDFBox document lazily for word coordinate extraction
+                pdDoc = runCatching { PDDocument.load(file) }.getOrNull()
             }
         } catch (e: Exception) {
             errorMsg = "Failed to open PDF: ${e.message}"
@@ -253,6 +280,48 @@ fun PdfReaderScreen(
             } else {
                 pagerState.scrollToPage(target - 1)
             }
+        }
+    }
+
+    fun clearSelection() {
+        selectedPageIdx = -1
+        selectionStartWordIdx = -1
+        selectionEndWordIdx = -1
+    }
+
+    fun handlePageLongPress(pageIdx: Int, normX: Float, normY: Float) {
+        scope.launch {
+            val words = wordCache[pageIdx] ?: run {
+                val doc = pdDoc ?: return@launch
+                val extracted = extractPageWords(doc, pageIdx + 1, textMutex)
+                wordCache[pageIdx] = extracted
+                extracted
+            }
+            val hitIdx = findWordAt(words, normX, normY)
+            if (hitIdx >= 0) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                selectedPageIdx = pageIdx
+                selectionStartWordIdx = hitIdx
+                selectionEndWordIdx = hitIdx
+            }
+        }
+    }
+
+    fun handlePageTap(pageIdx: Int, normX: Float, normY: Float) {
+        if (selectedPageIdx == pageIdx && selectionStartWordIdx >= 0) {
+            val words = wordCache[pageIdx]
+            val hitIdx = if (words != null) findWordAt(words, normX, normY) else -1
+            if (hitIdx >= 0) {
+                selectionEndWordIdx = hitIdx
+                return
+            }
+            clearSelection()
+            return
+        }
+        if (selectedPageIdx >= 0) {
+            clearSelection()
+        } else {
+            showControls = !showControls
         }
     }
 
@@ -313,11 +382,7 @@ fun PdfReaderScreen(
                             scaleY = zoomScale
                             translationX = panX
                             translationY = panY
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { showControls = !showControls },
+                        },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(totalPages, key = { it }) { pageIdx ->
@@ -327,7 +392,12 @@ fun PdfReaderScreen(
                             totalPages = totalPages,
                             mutex = renderMutex,
                             cache = pageCache,
-                            colorFilter = colorFilter
+                            colorFilter = colorFilter,
+                            words = if (selectedPageIdx == pageIdx) wordCache[pageIdx] else null,
+                            selStart = if (selectedPageIdx == pageIdx) selectionStartWordIdx else -1,
+                            selEnd = if (selectedPageIdx == pageIdx) selectionEndWordIdx else -1,
+                            onTap = { nx, ny -> handlePageTap(pageIdx, nx, ny) },
+                            onLongPress = { nx, ny -> handlePageLongPress(pageIdx, nx, ny) }
                         )
                     }
                 }
@@ -344,10 +414,6 @@ fun PdfReaderScreen(
                             translationX = panX
                             translationY = panY
                         }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { showControls = !showControls }
                 ) { pageIdx ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         PdfPageBitmapView(
@@ -356,14 +422,19 @@ fun PdfReaderScreen(
                             totalPages = totalPages,
                             mutex = renderMutex,
                             cache = pageCache,
-                            colorFilter = colorFilter
+                            colorFilter = colorFilter,
+                            words = if (selectedPageIdx == pageIdx) wordCache[pageIdx] else null,
+                            selStart = if (selectedPageIdx == pageIdx) selectionStartWordIdx else -1,
+                            selEnd = if (selectedPageIdx == pageIdx) selectionEndWordIdx else -1,
+                            onTap = { nx, ny -> handlePageTap(pageIdx, nx, ny) },
+                            onLongPress = { nx, ny -> handlePageLongPress(pageIdx, nx, ny) }
                         )
                     }
                 }
             }
         }
 
-        // Top Bar
+        // Top Bar (NO Translate button)
         AnimatedVisibility(
             visible = showControls,
             enter = slideInVertically { -it },
@@ -399,17 +470,6 @@ fun PdfReaderScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = {
-                    val path = book?.filePath ?: return@IconButton
-                    scope.launch {
-                        val extracted = withContext(Dispatchers.IO) {
-                            extractPdfPageText(path, currentPage)
-                        }
-                        selectablePageText = extracted.ifBlank { "No extractable text on this page." }
-                    }
-                }) {
-                    Icon(Icons.Rounded.Translate, null, tint = Color.White.copy(alpha = 0.85f))
-                }
                 IconButton(onClick = { showLayoutSheet = true }) {
                     Icon(Icons.Rounded.ViewAgenda, null, tint = Color.White.copy(alpha = 0.85f))
                 }
@@ -418,6 +478,93 @@ fun PdfReaderScreen(
                 }
                 IconButton(onClick = { showGoToDialog = true }) {
                     Icon(Icons.Rounded.FindInPage, null, tint = Color.White.copy(alpha = 0.85f))
+                }
+            }
+        }
+
+        // Small Black Floating Selection Toolbar (Copy + Translate)
+        if (!selectedText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(20.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF141414))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.FormatQuote, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = selectedText,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { clearSelection() }, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Rounded.Close, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF1F1F1F))
+                                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    translateTarget = selectedText
+                                }
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Translate, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Translate", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF141414))
+                                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Selected Text", selectedText))
+                                    Toast.makeText(context, "Text copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    clearSelection()
+                                }
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy", color = Color.White.copy(alpha = 0.8f), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                    }
                 }
             }
         }
@@ -521,62 +668,6 @@ fun PdfReaderScreen(
         )
     }
 
-    selectablePageText?.let { text ->
-        ModalBottomSheet(
-            onDismissRequest = { selectablePageText = null },
-            containerColor = AppColors.Surface2,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Select Word to Copy or Translate",
-                        color = AppColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    TextButton(onClick = {
-                        val url = "https://www.google.com/search?q=${Uri.encode(text.take(200))}"
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        selectablePageText = null
-                    }) {
-                        Text("Chrome", color = AppColors.TextSecondary, fontSize = 12.sp)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState())
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(AppColors.Surface3)
-                        .padding(14.dp)
-                ) {
-                    CompositionLocalProvider(LocalTextToolbar provides customToolbar) {
-                        SelectionContainer {
-                            Text(
-                                text = text,
-                                color = AppColors.TextPrimary,
-                                fontSize = 14.sp,
-                                lineHeight = 22.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     translateTarget?.let { txt ->
         TranslationBottomSheet(originalText = txt, onDismiss = { translateTarget = null })
     }
@@ -589,7 +680,12 @@ private fun PdfPageBitmapView(
     totalPages: Int,
     mutex: Mutex,
     cache: LruCache<Int, Bitmap>,
-    colorFilter: ColorFilter?
+    colorFilter: ColorFilter?,
+    words: List<PdfWordBox>?,
+    selStart: Int,
+    selEnd: Int,
+    onTap: (Float, Float) -> Unit,
+    onLongPress: (Float, Float) -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf(cache.get(pageIndex)) }
 
@@ -597,7 +693,6 @@ private fun PdfPageBitmapView(
         if (bitmap == null) {
             bitmap = renderPdfPage(renderer, pageIndex, mutex, cache)
         }
-        // Pre-warm next page in background after current page is ready
         val next = pageIndex + 1
         if (next < totalPages && cache.get(next) == null) {
             renderPdfPage(renderer, next, mutex, cache)
@@ -606,13 +701,49 @@ private fun PdfPageBitmapView(
 
     val bmp = bitmap
     if (bmp != null) {
-        Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = "Page ${pageIndex + 1}",
-            contentScale = ContentScale.FillWidth,
-            colorFilter = colorFilter,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(pageIndex) {
+                    detectTapGestures(
+                        onTap = { pos ->
+                            if (size.width > 0 && size.height > 0) {
+                                onTap(pos.x / size.width, pos.y / size.height)
+                            }
+                        },
+                        onLongPress = { pos ->
+                            if (size.width > 0 && size.height > 0) {
+                                onLongPress(pos.x / size.width, pos.y / size.height)
+                            }
+                        }
+                    )
+                }
+        ) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Page ${pageIndex + 1}",
+                contentScale = ContentScale.FillWidth,
+                colorFilter = colorFilter,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (words != null && selStart >= 0 && selEnd >= 0) {
+                val lo = minOf(selStart, selEnd).coerceIn(0, words.lastIndex)
+                val hi = maxOf(selStart, selEnd).coerceIn(0, words.lastIndex)
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    for (i in lo..hi) {
+                        val w = words[i]
+                        drawRect(
+                            color = Color(0x554FC3F7),
+                            topLeft = Offset(w.left * size.width, w.top * size.height),
+                            size = Size(
+                                ((w.right - w.left) * size.width).coerceAtLeast(4f),
+                                ((w.bottom - w.top) * size.height).coerceAtLeast(4f)
+                            )
+                        )
+                    }
+                }
+            }
+        }
     } else {
         Box(
             modifier = Modifier
@@ -639,7 +770,6 @@ private suspend fun renderPdfPage(
             renderer.openPage(pageIndex).use { page ->
                 val width = 800
                 val height = (page.height.toFloat() * width / page.width).toInt().coerceAtLeast(1)
-                // PdfRenderer requires ARGB_8888
                 val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 Canvas(bmp).drawColor(android.graphics.Color.WHITE)
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -648,6 +778,80 @@ private suspend fun renderPdfPage(
             }
         }.getOrNull()
     }
+}
+
+private suspend fun extractPageWords(
+    doc: PDDocument,
+    pageNumber: Int,
+    mutex: Mutex
+): List<PdfWordBox> = withContext(Dispatchers.IO) {
+    mutex.withLock {
+        runCatching {
+            val page = doc.getPage(pageNumber - 1)
+            val mediaBox = page.mediaBox
+            val pageW = mediaBox.width.coerceAtLeast(1f)
+            val pageH = mediaBox.height.coerceAtLeast(1f)
+            val words = mutableListOf<PdfWordBox>()
+
+            val stripper = object : PDFTextStripper() {
+                override fun writeString(text: String, textPositions: List<TextPosition>) {
+                    if (textPositions.isEmpty()) return
+                    var start = 0
+                    while (start < textPositions.size) {
+                        while (start < textPositions.size && textPositions[start].unicode.isBlank()) start++
+                        if (start >= textPositions.size) break
+                        var end = start
+                        val sb = StringBuilder()
+                        while (end < textPositions.size && !textPositions[end].unicode.isBlank()) {
+                            sb.append(textPositions[end].unicode)
+                            end++
+                        }
+                        val sub = textPositions.subList(start, end)
+                        val minX = sub.minOf { it.xDirAdj }
+                        val maxX = sub.maxOf { it.xDirAdj + it.widthDirAdj }
+                        val minY = sub.minOf { it.yDirAdj - it.heightDir }
+                        val maxY = sub.maxOf { it.yDirAdj + 2f }
+                        val wordText = sb.toString().trim()
+                        if (wordText.isNotEmpty()) {
+                            words.add(
+                                PdfWordBox(
+                                    text = wordText,
+                                    left = (minX / pageW).coerceIn(0f, 1f),
+                                    top = (minY / pageH).coerceIn(0f, 1f),
+                                    right = (maxX / pageW).coerceIn(0f, 1f),
+                                    bottom = (maxY / pageH).coerceIn(0f, 1f)
+                                )
+                            )
+                        }
+                        start = end + 1
+                    }
+                }
+            }
+            stripper.startPage = pageNumber
+            stripper.endPage = pageNumber
+            stripper.getText(doc)
+            words
+        }.getOrDefault(emptyList())
+    }
+}
+
+private fun findWordAt(words: List<PdfWordBox>, nx: Float, ny: Float): Int {
+    val exact = words.indexOfFirst { w ->
+        nx in (w.left - 0.015f)..(w.right + 0.015f) && ny in (w.top - 0.015f)..(w.bottom + 0.015f)
+    }
+    if (exact >= 0) return exact
+    var bestIdx = -1
+    var bestDist = 0.05f
+    words.forEachIndexed { i, w ->
+        val cx = (w.left + w.right) * 0.5f
+        val cy = (w.top + w.bottom) * 0.5f
+        val d = abs(cx - nx) + abs(cy - ny)
+        if (d < bestDist) {
+            bestDist = d
+            bestIdx = i
+        }
+    }
+    return bestIdx
 }
 
 @Composable
@@ -676,19 +880,5 @@ private fun ListTileRow(
         if (selected) {
             Icon(Icons.Rounded.CheckCircle, null, tint = AppColors.TextPrimary)
         }
-    }
-}
-
-private fun extractPdfPageText(filePath: String, pageNumber: Int): String {
-    return try {
-        PDDocument.load(File(filePath)).use { doc ->
-            val stripper = PDFTextStripper().apply {
-                startPage = pageNumber
-                endPage = pageNumber
-            }
-            stripper.getText(doc).trim()
-        }
-    } catch (_: Exception) {
-        ""
     }
 }
