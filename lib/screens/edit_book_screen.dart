@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as path;
 import 'package:pdfrx/pdfrx.dart';
@@ -69,14 +69,13 @@ class _EditBookScreenState extends State<EditBookScreen> {
 
   Future<void> _pickCoverImage() async {
     try {
-      final result = await FilePicker.pickFiles(
+      final files = await FilePicker.pickFiles(
         type: FileType.image,
-        allowMultiple: false,
       );
       if (!mounted) return;
-      if (result == null || result.files.isEmpty) return;
+      if (files.isEmpty) return;
       // Copy the picked image into app storage
-      final picked = result.files.first.path!;
+      final picked = files.first.path!;
       final saved = await _copyCoverToAppStorage(picked);
       setState(() => _coverImagePath = saved);
     } catch (e) {
@@ -121,7 +120,7 @@ class _EditBookScreenState extends State<EditBookScreen> {
       final pageImage = await page.render(
         fullWidth: targetWidth,
         fullHeight: targetHeight,
-        backgroundColor: Colors.white,
+        backgroundColor: 0xFFFFFFFF,
       );
       if (pageImage == null) { await doc.dispose(); return null; }
 

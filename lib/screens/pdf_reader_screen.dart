@@ -1,5 +1,4 @@
-import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../models/book_model.dart';
@@ -463,48 +462,6 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     );
   }
 
-  // ── Page Layout Calculator ───────────────────────────────────
-
-  PdfPageLayout _calculatePageLayout(List<PdfPage> pages, PdfViewerParams params) {
-    final margin = params.margin;
-
-    switch (_layoutMode) {
-      case PdfLayoutMode.pageTurn:
-        final height = pages.fold(0.0, (prev, page) => max(prev, page.height)) + margin * 2;
-        final pageLayouts = <Rect>[];
-        double x = margin;
-        for (final page in pages) {
-          pageLayouts.add(
-            Rect.fromLTWH(
-              x,
-              (height - page.height) / 2,
-              page.width,
-              page.height,
-            ),
-          );
-          x += page.width + margin;
-        }
-        return PdfPageLayout(pageLayouts: pageLayouts, documentSize: Size(x, height));
-
-      case PdfLayoutMode.vertical:
-        final width = pages.fold(0.0, (prev, page) => max(prev, page.width)) + margin * 2;
-        final pageLayouts = <Rect>[];
-        double y = margin;
-        for (final page in pages) {
-          pageLayouts.add(
-            Rect.fromLTWH(
-              (width - page.width) / 2,
-              y,
-              page.width,
-              page.height,
-            ),
-          );
-          y += page.height + margin;
-        }
-        return PdfPageLayout(pageLayouts: pageLayouts, documentSize: Size(width, y));
-    }
-  }
-
   // ── PDF Viewer Widget ─────────────────────────────────────────
 
   Widget _buildPdfViewer() {
@@ -512,9 +469,10 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
       widget.book.filePath,
       controller: _pdfController,
       params: PdfViewerParams(
-        enableTextSelection: true,
-        maxScale: 4.0,
-        minScale: 1.0,
+        sizeDelegateProvider: PdfViewerSizeDelegateProviderLegacy(
+          maxScale: 4.0,
+          minScale: 1.0,
+        ),
         limitRenderingCache: false,
         verticalCacheExtent: 3.0,
         horizontalCacheExtent: 3.0,
@@ -522,7 +480,11 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
         panAxis: _layoutMode == PdfLayoutMode.vertical
             ? PanAxis.vertical
             : PanAxis.horizontal,
-        layoutPages: _calculatePageLayout,
+        layoutStrategy: SequentialPagesLayout(
+          scrollDirection: _layoutMode == PdfLayoutMode.vertical
+              ? Axis.vertical
+              : Axis.horizontal,
+        ),
         onInteractionEnd: (details) {
           if (_layoutMode == PdfLayoutMode.pageTurn && _currentPage > 0) {
             _pdfController.goToPage(
@@ -531,65 +493,10 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
             );
           }
         },
-        selectableRegionInjector: (context, child) {
-          return SelectionArea(
-            contextMenuBuilder: (context, selectableRegionState) {
-              return AdaptiveTextSelectionToolbar.buttonItems(
-                anchors: selectableRegionState.contextMenuAnchors,
-                buttonItems: [
-                  ContextMenuButtonItem(
-                    label: 'Translate (Tamil)',
-                    onPressed: () {
-                      HapticFeedback.lightImpact();
-                      selectableRegionState.hideToolbar();
-                      final textToUse = (_selectedText ?? '').trim();
-                      if (textToUse.isNotEmpty) {
-                        TranslationBottomSheet.show(this.context, textToUse);
-                      }
-                    },
-                  ),
-                  ContextMenuButtonItem(
-                    label: 'Copy',
-                    onPressed: () {
-                      HapticFeedback.lightImpact();
-                      selectableRegionState.hideToolbar();
-                      final textToUse = (_selectedText ?? '').trim();
-                      if (textToUse.isNotEmpty) {
-                        Clipboard.setData(ClipboardData(text: textToUse));
-                        ScaffoldMessenger.of(this.context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Text copied to clipboard'),
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
-                      }
-                    },
-                  ),
-                  ContextMenuButtonItem(
-                    label: 'Search Chrome',
-                    onPressed: () {
-                      HapticFeedback.lightImpact();
-                      selectableRegionState.hideToolbar();
-                      final textToUse = (_selectedText ?? '').trim();
-                      if (textToUse.isNotEmpty) {
-                        UrlLauncherService.openInChrome(
-                          'https://www.google.com/search?q=${Uri.encodeComponent(textToUse)}',
-                        );
-                      }
-                    },
-                  ),
-                ],
-              );
-            },
-            child: child,
-          );
-        },
-        onTextSelectionChange: (selections) {
-          if (selections.any((s) => s.isNotEmpty)) {
-            final text = selections
-                .where((s) => s.isNotEmpty)
-                .map((s) => s.text)
-                .join(' ')
+        textSelectionParams: PdfTextSelectionParams(
+          enabled: true,
+          onTextSelectionChange: (textSelection) async {
+            final text = (await textSelection.getSelectedText())
                 .replaceAll(RegExp(r'\s+'), ' ')
                 .trim();
             if (text.isNotEmpty && mounted) {
@@ -600,8 +507,8 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
                 });
               }
             }
-          }
-        },
+          },
+        ),
         onPageChanged: (pageNumber) {
           if (pageNumber != null && pageNumber != _currentPage) {
             setState(() => _currentPage = pageNumber);

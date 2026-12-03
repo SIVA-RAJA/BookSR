@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 import '../database/db_helper.dart';
@@ -172,7 +171,7 @@ class BackupRestoreService {
       pageImage = await page.render(
         fullWidth: targetWidth,
         fullHeight: targetHeight,
-        backgroundColor: Colors.white,
+        backgroundColor: 0xFFFFFFFF,
       ).timeout(const Duration(seconds: 10));
       if (pageImage == null) return null;
 

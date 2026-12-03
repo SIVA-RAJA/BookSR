@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'screens/quote_screen.dart';
@@ -297,7 +297,7 @@ class MyApp extends StatelessWidget {
     );
 
     return MaterialApp(
-      title: 'Books',
+      title: 'BookSR',
       debugShowCheckedModeBanner: false,
       theme: darkTheme,
       darkTheme: darkTheme,

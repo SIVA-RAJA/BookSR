@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as path;
 import 'package:pdfrx/pdfrx.dart';
@@ -59,16 +59,15 @@ class _AddBookScreenState extends State<AddBookScreen> {
 
   Future<void> _pickBookFile() async {
     try {
-      final result = await FilePicker.pickFiles(
+      final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: AppConstants.supportedExtensions,
-        allowMultiple: false,
       );
 
       if (!mounted) return;
-      if (result == null || result.files.isEmpty) return;
+      if (files.isEmpty) return;
 
-      final file = result.files.first;
+      final file = files.first;
       setState(() {
         _selectedFilePath = file.path;
         _selectedFileName = file.name;
@@ -92,13 +91,12 @@ class _AddBookScreenState extends State<AddBookScreen> {
 
   Future<void> _pickCoverImage() async {
     try {
-      final result = await FilePicker.pickFiles(
+      final files = await FilePicker.pickFiles(
         type: FileType.image,
-        allowMultiple: false,
       );
       if (!mounted) return;
-      if (result == null || result.files.isEmpty) return;
-      setState(() => _coverImagePath = result.files.first.path);
+      if (files.isEmpty) return;
+      setState(() => _coverImagePath = files.first.path);
     } catch (e) {
       if (mounted) _showSnackbar('Error picking image: $e', isError: true);
     }
@@ -122,7 +120,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
       final pageImage = await page.render(
         fullWidth: targetWidth,
         fullHeight: targetHeight,
-        backgroundColor: Colors.white,
+        backgroundColor: 0xFFFFFFFF,
       ).timeout(const Duration(seconds: 10));
 
       if (pageImage == null) {

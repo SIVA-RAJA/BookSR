@@ -1,4 +1,4 @@
-name: books
+name: booksr
 description: Personal Ebook Organizer
 publish_to: 'none'
 version: 3.0.0+11
@@ -9,51 +9,49 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.11.1
 
   # Database
-  sqflite: ^2.3.0
+  sqflite: ^2.4.6
   path: ^1.9.0
 
   # File picking
-  file_picker: ^11.0.2
+  file_picker: ^13.4.1
 
   # Storage path
-  path_provider: ^2.1.2
+  path_provider: ^2.1.6
 
-  # PDF Viewer
-  syncfusion_flutter_pdfviewer: ^33.2.8
+  # PDF Viewer & page-to-image (for auto cover extraction)
+  pdfrx: ^3.2.0
 
-  # PDF page-to-image (for auto cover extraction)
-  pdfrx: ^1.0.0
-
-  # EPUB Viewer
-  epub_view: ^3.2.0
+  # EPUB Parser & Reader
+  epub_pro: ^5.5.1
 
   # UI
   flutter_staggered_grid_view: ^0.7.0
 
   # Permissions (needed for MANAGE_EXTERNAL_STORAGE on Android 11+)
-  permission_handler: ^11.3.1
+  permission_handler: ^13.0.2
 
   # Utils
-  share_plus: ^12.0.2
-  open_filex: ^4.3.4
-  intl: ^0.20.2
-  uuid: ^4.3.3
+  share_plus: ^13.3.1
+  open_filex: ^5.0.0
+  intl: ^0.20.3
+  uuid: ^4.6.0
   scrollable_positioned_list: ^0.3.8
-  fl_chart: ^1.2.0
-  workmanager: ^0.9.0+3
-  url_launcher: ^6.3.0
-  shared_preferences: ^2.5.5
+  fl_chart: ^1.3.2
+  workmanager: ^0.10.10
+  url_launcher: ^6.3.3
+  shared_preferences: ^2.5.6
 
   # ML Kit Translation
-  google_mlkit_translation: ^0.13.0
+  google_mlkit_translation: ^1.0.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  flutter_launcher_icons: ^0.11.0
+  flutter_launcher_icons: ^0.14.4
 flutter:
   uses-material-design: true
   assets:

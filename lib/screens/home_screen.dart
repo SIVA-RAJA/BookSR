@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'dart:io';
 import 'dart:ui';
@@ -295,6 +295,7 @@ class _HomeScreenState extends State<HomeScreen>
   /// Let the user pick a folder on external storage, then scan it.
   Future<void> _selectAndScanFolder() async {
     try {
+      // ignore: deprecated_member_use
       final result = await FilePicker.getDirectoryPath(
         dialogTitle: 'Select your PDF library folder',
       );
@@ -1698,7 +1699,7 @@ class _HomeScreenState extends State<HomeScreen>
                 colors: [AppColors.primary, AppColors.accent],
               ).createShader(bounds),
               child: const Text(
-                'Books',
+                'BookSR',
                 style: TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.bold,

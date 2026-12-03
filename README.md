@@ -1,4 +1,4 @@
-# Books 📚 — Personal Ebook Organizer
+# BookSR 📚 — Personal Ebook Organizer
 
 A beautifully designed, feature-rich, and completely private offline Ebook organizer and reader built with Flutter.
 
