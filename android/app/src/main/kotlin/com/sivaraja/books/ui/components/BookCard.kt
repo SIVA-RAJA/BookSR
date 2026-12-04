@@ -158,7 +158,9 @@ fun BookGridCard(
                     text = book.title,
                     color = AppColors.TextPrimary,
                     fontSize = 13.sp,
+                    lineHeight = 17.sp,
                     fontWeight = FontWeight.SemiBold,
+                    minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -170,17 +172,22 @@ fun BookGridCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (book.readingProgress > 0.0) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { book.readingProgress.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = if (book.isCompleted) AppColors.Green else AppColors.TextSecondary,
-                        trackColor = AppColors.Surface3
-                    )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                ) {
+                    if (book.readingProgress > 0.0) {
+                        LinearProgressIndicator(
+                            progress = { book.readingProgress.toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = if (book.isCompleted) AppColors.Green else AppColors.TextSecondary,
+                            trackColor = AppColors.Surface3
+                        )
+                    }
                 }
             }
         }

@@ -34,3 +34,6 @@ hs_err_pid*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Bundled ML Kit offline model (auto-downloaded by Gradle if missing)
+android/app/src/main/assets/mlkit_en_ta.zip
