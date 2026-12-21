@@ -6,8 +6,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -18,9 +20,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,7 +51,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,7 +74,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.abs
 
 enum class PdfTheme(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     VANTA_DARK("Vanta Dark", Icons.Rounded.DarkMode),
@@ -136,6 +139,7 @@ fun PdfReaderScreen(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
 
     var book by remember { mutableStateOf<Book?>(null) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
@@ -165,6 +169,7 @@ fun PdfReaderScreen(
     var selectedPageIdx by remember { mutableIntStateOf(-1) }
     var selectionStartWordIdx by remember { mutableIntStateOf(-1) }
     var selectionEndWordIdx by remember { mutableIntStateOf(-1) }
+    var lastSelectionClearedAt by remember { mutableLongStateOf(0L) }
     var translateTarget by remember { mutableStateOf<String?>(null) }
 
     val selectedText = remember(selectedPageIdx, selectionStartWordIdx, selectionEndWordIdx, wordCache.size) {
@@ -284,6 +289,9 @@ fun PdfReaderScreen(
     }
 
     fun clearSelection() {
+        if (selectedPageIdx >= 0) {
+            lastSelectionClearedAt = System.currentTimeMillis()
+        }
         selectedPageIdx = -1
         selectionStartWordIdx = -1
         selectionEndWordIdx = -1
@@ -310,22 +318,39 @@ fun PdfReaderScreen(
         }
     }
 
-    fun handlePageTap(pageIdx: Int, normX: Float, normY: Float) {
-        if (selectedPageIdx == pageIdx && selectionStartWordIdx >= 0) {
-            val words = wordCache[pageIdx]
-            val hitIdx = if (words != null) findWordAt(words, normX, normY) else -1
-            if (hitIdx >= 0) {
+    fun handleDragSelection(pageIdx: Int, draggingStart: Boolean, normX: Float, normY: Float) {
+        val words = wordCache[pageIdx] ?: return
+        val hitIdx = findWordAt(words, normX, normY)
+        if (hitIdx < 0) return
+        if (selectedPageIdx != pageIdx || selectionStartWordIdx < 0 || selectionEndWordIdx < 0) {
+            selectedPageIdx = pageIdx
+            selectionStartWordIdx = hitIdx
+            selectionEndWordIdx = hitIdx
+            return
+        }
+        val prevIdx = if (draggingStart) selectionStartWordIdx else selectionEndWordIdx
+        if (hitIdx != prevIdx) {
+            if (draggingStart) {
+                selectionStartWordIdx = hitIdx
+            } else {
                 selectionEndWordIdx = hitIdx
-                return
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                view.performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+            }
+        }
+    }
+
+    fun handlePageTap() {
+        if (selectedPageIdx >= 0) {
             clearSelection()
             return
         }
-        if (selectedPageIdx >= 0) {
-            clearSelection()
-        } else {
-            showControls = !showControls
+        // Ignore the second tap of a double-tap that just closed the selection box
+        if (System.currentTimeMillis() - lastSelectionClearedAt < 380L) {
+            return
         }
+        showControls = !showControls
     }
 
     Box(
@@ -399,8 +424,10 @@ fun PdfReaderScreen(
                             words = if (selectedPageIdx == pageIdx) wordCache[pageIdx] else null,
                             selStart = if (selectedPageIdx == pageIdx) selectionStartWordIdx else -1,
                             selEnd = if (selectedPageIdx == pageIdx) selectionEndWordIdx else -1,
-                            onTap = { nx, ny -> handlePageTap(pageIdx, nx, ny) },
-                            onLongPress = { nx, ny -> handlePageLongPress(pageIdx, nx, ny) }
+                            onTap = { handlePageTap() },
+                            onDoubleTap = { clearSelection() },
+                            onLongPress = { nx, ny -> handlePageLongPress(pageIdx, nx, ny) },
+                            onDragSelect = { dragStart, nx, ny -> handleDragSelection(pageIdx, dragStart, nx, ny) }
                         )
                     }
                 }
@@ -409,6 +436,7 @@ fun PdfReaderScreen(
             else -> {
                 HorizontalPager(
                     state = pagerState,
+                    beyondViewportPageCount = 1,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -429,8 +457,10 @@ fun PdfReaderScreen(
                             words = if (selectedPageIdx == pageIdx) wordCache[pageIdx] else null,
                             selStart = if (selectedPageIdx == pageIdx) selectionStartWordIdx else -1,
                             selEnd = if (selectedPageIdx == pageIdx) selectionEndWordIdx else -1,
-                            onTap = { nx, ny -> handlePageTap(pageIdx, nx, ny) },
-                            onLongPress = { nx, ny -> handlePageLongPress(pageIdx, nx, ny) }
+                            onTap = { handlePageTap() },
+                            onDoubleTap = { clearSelection() },
+                            onLongPress = { nx, ny -> handlePageLongPress(pageIdx, nx, ny) },
+                            onDragSelect = { dragStart, nx, ny -> handleDragSelection(pageIdx, dragStart, nx, ny) }
                         )
                     }
                 }
@@ -725,10 +755,23 @@ private fun PdfPageBitmapView(
     words: List<PdfWordBox>?,
     selStart: Int,
     selEnd: Int,
-    onTap: (Float, Float) -> Unit,
-    onLongPress: (Float, Float) -> Unit
+    onTap: () -> Unit,
+    onDoubleTap: () -> Unit,
+    onLongPress: (Float, Float) -> Unit,
+    onDragSelect: (Boolean, Float, Float) -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf(cache.get(pageIndex)) }
+    val density = LocalDensity.current
+    val handleRadiusPx = with(density) { 28.dp.toPx() }
+    val wordPadPx = with(density) { 10.dp.toPx() }
+
+    val curWords by rememberUpdatedState(words)
+    val curSelStart by rememberUpdatedState(selStart)
+    val curSelEnd by rememberUpdatedState(selEnd)
+    val curOnTap by rememberUpdatedState(onTap)
+    val curOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    val curOnLongPress by rememberUpdatedState(onLongPress)
+    val curOnDragSelect by rememberUpdatedState(onDragSelect)
 
     LaunchedEffect(pageIndex) {
         if (bitmap == null) {
@@ -738,6 +781,10 @@ private fun PdfPageBitmapView(
         if (next < totalPages && cache.get(next) == null) {
             renderPdfPage(renderer, next, mutex, cache)
         }
+        val prev = pageIndex - 1
+        if (prev >= 0 && cache.get(prev) == null) {
+            renderPdfPage(renderer, prev, mutex, cache)
+        }
     }
 
     val bmp = bitmap
@@ -746,18 +793,129 @@ private fun PdfPageBitmapView(
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(pageIndex) {
-                    detectTapGestures(
-                        onTap = { pos ->
-                            if (size.width > 0 && size.height > 0) {
-                                onTap(pos.x / size.width, pos.y / size.height)
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        if (w <= 0f || h <= 0f) return@awaitEachGesture
+
+                        val activeWords = curWords
+                        val sStart = curSelStart
+                        val sEnd = curSelEnd
+                        var selectionMode = false
+                        var draggingStart = false
+
+                        if (activeWords != null && sStart >= 0 && sEnd >= 0 && activeWords.isNotEmpty()) {
+                            val lo = minOf(sStart, sEnd).coerceIn(0, activeWords.lastIndex)
+                            val hi = maxOf(sStart, sEnd).coerceIn(0, activeWords.lastIndex)
+                            val startHandlePos = Offset(activeWords[lo].left * w, activeWords[lo].bottom * h)
+                            val endHandlePos = Offset(activeWords[hi].right * w, activeWords[hi].bottom * h)
+                            val distStart = (firstDown.position - startHandlePos).getDistance()
+                            val distEnd = (firstDown.position - endHandlePos).getDistance()
+                            val hitsSelectedWord = (lo..hi).any { idx ->
+                                val wb = activeWords[idx]
+                                firstDown.position.x in (wb.left * w - wordPadPx)..(wb.right * w + wordPadPx) &&
+                                    firstDown.position.y in (wb.top * h - wordPadPx)..(wb.bottom * h + wordPadPx)
                             }
-                        },
-                        onLongPress = { pos ->
-                            if (size.width > 0 && size.height > 0) {
-                                onLongPress(pos.x / size.width, pos.y / size.height)
+                            if (distStart <= handleRadiusPx || distEnd <= handleRadiusPx || hitsSelectedWord) {
+                                selectionMode = true
+                                draggingStart = lo != hi && distStart <= handleRadiusPx && distStart < distEnd
                             }
                         }
-                    )
+
+                        if (selectionMode) {
+                            firstDown.consume()
+                            var moved = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } >= 2) break
+                                val change = event.changes.firstOrNull { it.id == firstDown.id }
+                                    ?: event.changes.firstOrNull() ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                if ((change.position - firstDown.position).getDistance() > viewConfiguration.touchSlop * 0.4f) {
+                                    moved = true
+                                }
+                                if (moved) {
+                                    change.consume()
+                                    val p = change.position
+                                    curOnDragSelect(
+                                        draggingStart,
+                                        (p.x / w).coerceIn(0f, 1f),
+                                        (p.y / h).coerceIn(0f, 1f)
+                                    )
+                                }
+                            }
+                            if (!moved) {
+                                val secondDown = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                }
+                                if (secondDown != null) {
+                                    secondDown.consume()
+                                    curOnDoubleTap()
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+
+                        // Normal touch: wait up to longPressTimeoutMillis for lift, scroll, or hold
+                        var lifted = false
+                        var movedTooMuch = false
+                        var multiTouch = false
+                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } >= 2) {
+                                    multiTouch = true
+                                    break
+                                }
+                                val change = event.changes.firstOrNull { it.id == firstDown.id }
+                                    ?: event.changes.firstOrNull() ?: break
+                                if (!change.pressed) {
+                                    lifted = true
+                                    break
+                                }
+                                if ((change.position - firstDown.position).getDistance() > viewConfiguration.touchSlop) {
+                                    movedTooMuch = true
+                                    break
+                                }
+                            }
+                        }
+
+                        if (multiTouch || movedTooMuch) {
+                            return@awaitEachGesture
+                        }
+
+                        if (lifted) {
+                            curOnTap()
+                            return@awaitEachGesture
+                        }
+
+                        // Long press triggered -> select word and track continuous finger drag
+                        curOnLongPress(
+                            (firstDown.position.x / w).coerceIn(0f, 1f),
+                            (firstDown.position.y / h).coerceIn(0f, 1f)
+                        )
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } >= 2) break
+                            val change = event.changes.firstOrNull { it.id == firstDown.id }
+                                ?: event.changes.firstOrNull() ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                            val p = change.position
+                            curOnDragSelect(
+                                false,
+                                (p.x / w).coerceIn(0f, 1f),
+                                (p.y / h).coerceIn(0f, 1f)
+                            )
+                        }
+                    }
                 }
         ) {
             Image(
@@ -767,7 +925,7 @@ private fun PdfPageBitmapView(
                 colorFilter = colorFilter,
                 modifier = Modifier.fillMaxWidth()
             )
-            if (words != null && selStart >= 0 && selEnd >= 0) {
+            if (words != null && selStart >= 0 && selEnd >= 0 && words.isNotEmpty()) {
                 val lo = minOf(selStart, selEnd).coerceIn(0, words.lastIndex)
                 val hi = maxOf(selStart, selEnd).coerceIn(0, words.lastIndex)
                 Canvas(modifier = Modifier.matchParentSize()) {
@@ -782,6 +940,24 @@ private fun PdfPageBitmapView(
                             )
                         )
                     }
+                    // Start and end drag handles
+                    val handleColor = Color(0xFF4FC3F7)
+                    val knobR = 6.dp.toPx()
+                    val strokeW = 2.dp.toPx()
+
+                    val sWord = words[lo]
+                    val sx = sWord.left * size.width
+                    val sTop = sWord.top * size.height
+                    val sBot = sWord.bottom * size.height
+                    drawLine(handleColor, Offset(sx, sTop), Offset(sx, sBot + knobR), strokeWidth = strokeW)
+                    drawCircle(handleColor, radius = knobR, center = Offset(sx, sBot + knobR))
+
+                    val eWord = words[hi]
+                    val ex = eWord.right * size.width
+                    val eTop = eWord.top * size.height
+                    val eBot = eWord.bottom * size.height
+                    drawLine(handleColor, Offset(ex, eTop), Offset(ex, eBot + knobR), strokeWidth = strokeW)
+                    drawCircle(handleColor, radius = knobR, center = Offset(ex, eBot + knobR))
                 }
             }
         }
@@ -809,7 +985,7 @@ private suspend fun renderPdfPage(
         cache.get(pageIndex)?.let { return@withContext it }
         runCatching {
             renderer.openPage(pageIndex).use { page ->
-                val width = 800
+                val width = 1080
                 val height = (page.height.toFloat() * width / page.width).toInt().coerceAtLeast(1)
                 val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 Canvas(bmp).drawColor(android.graphics.Color.WHITE)
@@ -881,18 +1057,20 @@ private suspend fun extractPageWords(
 
 private fun findWordAt(words: List<PdfWordBox>, nx: Float, ny: Float): Int {
     val exact = words.indexOfFirst { w ->
-        nx in (w.left - 0.015f)..(w.right + 0.015f) && ny in (w.top - 0.015f)..(w.bottom + 0.015f)
+        nx in (w.left - 0.005f)..(w.right + 0.005f) && ny in (w.top - 0.004f)..(w.bottom + 0.004f)
     }
     if (exact >= 0) return exact
     var bestIdx = -1
-    var bestDist = 0.05f
+    var bestScore = Float.MAX_VALUE
     words.forEachIndexed { i, w ->
-        val cx = (w.left + w.right) * 0.5f
-        val cy = (w.top + w.bottom) * 0.5f
-        val d = abs(cx - nx) + abs(cy - ny)
-        if (d < bestDist) {
-            bestDist = d
-            bestIdx = i
+        val dx = maxOf(0f, w.left - nx, nx - w.right)
+        val dy = maxOf(0f, w.top - ny, ny - w.bottom)
+        if (dy <= 0.022f && dx <= 0.035f) {
+            val score = dy * 3.0f + dx
+            if (score < bestScore) {
+                bestScore = score
+                bestIdx = i
+            }
         }
     }
     return bestIdx

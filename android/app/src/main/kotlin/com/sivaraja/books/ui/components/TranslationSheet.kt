@@ -6,6 +6,8 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +98,13 @@ fun TranslationBottomSheet(
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    fun dismissSheet() {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -101,6 +114,31 @@ fun TranslationBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial
+                        )
+                        val firstUp = awaitTapUp(firstDown, PointerEventPass.Initial, viewConfiguration.touchSlop)
+                        if (firstUp != null) {
+                            val secondDown = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+                                awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                            }
+                            if (secondDown != null) {
+                                secondDown.consume()
+                                val secondUp = awaitTapUp(secondDown, PointerEventPass.Initial, viewConfiguration.touchSlop)
+                                if (secondUp != null) {
+                                    secondUp.consume()
+                                    dismissSheet()
+                                }
+                            }
+                        }
+                    }
+                }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .padding(bottom = 24.dp)
@@ -120,10 +158,17 @@ fun TranslationBottomSheet(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "$wordCount ${if (wordCount == 1) "word" else "words"}",
+                    text = "$wordCount ${if (wordCount == 1) "word" else "words"} • 2x tap to close",
                     color = AppColors.TextMuted,
                     fontSize = 11.sp
                 )
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = { dismissSheet() },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, "Close", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
+                }
             }
             Spacer(Modifier.height(8.dp))
 
@@ -265,5 +310,19 @@ fun TranslationBottomSheet(
                 }
             }
         }
+    }
+}
+
+private suspend fun AwaitPointerEventScope.awaitTapUp(
+    down: PointerInputChange,
+    pass: PointerEventPass,
+    touchSlop: Float
+): PointerInputChange? {
+    while (true) {
+        val event = awaitPointerEvent(pass)
+        if (event.changes.count { it.pressed } >= 2) return null
+        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: return null
+        if (!change.pressed) return change
+        if ((change.position - down.position).getDistance() > touchSlop) return null
     }
 }

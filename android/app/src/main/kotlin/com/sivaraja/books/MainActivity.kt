@@ -11,12 +11,17 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.*
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -71,21 +76,52 @@ private fun BookSRNavHost() {
     val navController = rememberNavController()
     var refreshSignal by remember { mutableIntStateOf(0) }
 
-    fun openReader(book: Book) {
-        val id = book.id ?: return
-        when (book.fileType.lowercase()) {
-            "epub" -> navController.navigate("reader_epub/$id")
-            "txt" -> navController.navigate("reader_txt/$id")
-            else -> navController.navigate("reader_pdf/$id")
+    fun safeNavigate(route: String) {
+        val current = navController.currentBackStackEntry
+        if (current?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) {
+            navController.navigate(route) {
+                launchSingleTop = true
+            }
         }
     }
 
-    NavHost(navController = navController, startDestination = "quote") {
-        composable("quote") {
+    fun safePopBack(entry: NavBackStackEntry, refresh: Boolean = false) {
+        if (entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            navController.currentBackStackEntry?.id == entry.id &&
+            navController.previousBackStackEntry != null
+        ) {
+            if (refresh) refreshSignal++
+            navController.popBackStack()
+        }
+    }
+
+    fun openReader(book: Book) {
+        val id = book.id ?: return
+        when (book.fileType.lowercase()) {
+            "epub" -> safeNavigate("reader_epub/$id")
+            "txt" -> safeNavigate("reader_txt/$id")
+            else -> safeNavigate("reader_pdf/$id")
+        }
+    }
+
+    NavHost(
+        navController = navController,
+        startDestination = "quote",
+        enterTransition = { fadeIn(animationSpec = tween(180)) },
+        exitTransition = { fadeOut(animationSpec = tween(150)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+        popExitTransition = { fadeOut(animationSpec = tween(150)) }
+    ) {
+        composable("quote") { entry ->
             QuoteScreen(
                 onContinue = {
-                    navController.navigate("home") {
-                        popUpTo("quote") { inclusive = true }
+                    if (entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        navController.currentBackStackEntry?.id == entry.id
+                    ) {
+                        navController.navigate("home") {
+                            popUpTo("quote") { inclusive = true }
+                            launchSingleTop = true
+                        }
                     }
                 }
             )
@@ -94,11 +130,11 @@ private fun BookSRNavHost() {
         composable("home") {
             HomeScreen(
                 refreshSignal = refreshSignal,
-                onOpenBookDetail = { id -> navController.navigate("detail/$id") },
-                onOpenAddBook = { navController.navigate("add") },
-                onOpenEditBook = { id -> navController.navigate("edit/$id") },
+                onOpenBookDetail = { id -> safeNavigate("detail/$id") },
+                onOpenAddBook = { safeNavigate("add") },
+                onOpenEditBook = { id -> safeNavigate("edit/$id") },
                 onOpenReader = ::openReader,
-                onOpenWrapped = { year -> navController.navigate("wrapped/$year") }
+                onOpenWrapped = { year -> safeNavigate("wrapped/$year") }
             )
         }
 
@@ -109,22 +145,16 @@ private fun BookSRNavHost() {
             val id = entry.arguments?.getLong("bookId") ?: return@composable
             BookDetailScreen(
                 bookId = id,
-                onBack = {
-                    refreshSignal++
-                    navController.popBackStack()
-                },
-                onEdit = { editId -> navController.navigate("edit/$editId") },
+                onBack = { safePopBack(entry, refresh = true) },
+                onEdit = { editId -> safeNavigate("edit/$editId") },
                 onRead = ::openReader
             )
         }
 
-        composable("add") {
+        composable("add") { entry ->
             AddBookScreen(
-                onBack = { navController.popBackStack() },
-                onSaved = {
-                    refreshSignal++
-                    navController.popBackStack()
-                }
+                onBack = { safePopBack(entry) },
+                onSaved = { safePopBack(entry, refresh = true) }
             )
         }
 
@@ -135,11 +165,8 @@ private fun BookSRNavHost() {
             val id = entry.arguments?.getLong("bookId") ?: return@composable
             EditBookScreen(
                 bookId = id,
-                onBack = { navController.popBackStack() },
-                onSaved = {
-                    refreshSignal++
-                    navController.popBackStack()
-                }
+                onBack = { safePopBack(entry) },
+                onSaved = { safePopBack(entry, refresh = true) }
             )
         }
 
@@ -148,7 +175,7 @@ private fun BookSRNavHost() {
             arguments = listOf(navArgument("year") { type = NavType.IntType })
         ) { entry ->
             val year = entry.arguments?.getInt("year") ?: 2026
-            WrappedScreen(year = year, onBack = { navController.popBackStack() })
+            WrappedScreen(year = year, onBack = { safePopBack(entry) })
         }
 
         composable(
@@ -158,10 +185,7 @@ private fun BookSRNavHost() {
             val id = entry.arguments?.getLong("bookId") ?: return@composable
             PdfReaderScreen(
                 bookId = id,
-                onBack = {
-                    refreshSignal++
-                    navController.popBackStack()
-                }
+                onBack = { safePopBack(entry, refresh = true) }
             )
         }
 
@@ -172,10 +196,7 @@ private fun BookSRNavHost() {
             val id = entry.arguments?.getLong("bookId") ?: return@composable
             EpubReaderScreen(
                 bookId = id,
-                onBack = {
-                    refreshSignal++
-                    navController.popBackStack()
-                }
+                onBack = { safePopBack(entry, refresh = true) }
             )
         }
 
@@ -186,10 +207,7 @@ private fun BookSRNavHost() {
             val id = entry.arguments?.getLong("bookId") ?: return@composable
             TextReaderScreen(
                 bookId = id,
-                onBack = {
-                    refreshSignal++
-                    navController.popBackStack()
-                }
+                onBack = { safePopBack(entry, refresh = true) }
             )
         }
     }

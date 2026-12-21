@@ -12,12 +12,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -69,7 +73,7 @@ fun HomeScreen(
     var isLoading by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedGenre by remember { mutableStateOf("All") }
-    var selectedSort by remember { mutableStateOf("Recently Added") }
+    var selectedSort by remember { mutableStateOf("Last Read") }
     var isGridView by remember { mutableStateOf(true) }
     var showSortSheet by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -79,9 +83,13 @@ fun HomeScreen(
     var currentStreak by remember { mutableIntStateOf(0) }
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
 
+    val libraryGridState = rememberLazyGridState()
+    val favoritesGridState = rememberLazyGridState()
+    val statsListState = rememberLazyListState()
+
     fun loadBooks() {
         scope.launch {
-            isLoading = true
+            if (allBooks.isEmpty()) isLoading = true
             val loaded = withContext(Dispatchers.IO) { db.getSortedBooks(selectedSort) }
             val stats = withContext(Dispatchers.IO) { db.getDailyStats() }
             val streak = withContext(Dispatchers.IO) { db.getCurrentReadingStreak() }
@@ -337,6 +345,7 @@ fun HomeScreen(
         ) {
             when (currentNavIndex) {
                 0 -> LibraryTab(
+                    gridState = libraryGridState,
                     isLoading = isLoading,
                     searchQuery = searchQuery,
                     onSearchChange = { searchQuery = it },
@@ -354,38 +363,44 @@ fun HomeScreen(
                     onDeleteBook = { b -> bookToDelete = b },
                     onToggleFavorite = { b ->
                         b.id?.let { id ->
+                            val newFav = !b.isFavorite
+                            allBooks = allBooks.map { if (it.id == id) it.copy(isFavorite = newFav) else it }
                             scope.launch(Dispatchers.IO) {
-                                db.toggleFavorite(id, !b.isFavorite)
-                                loadBooks()
+                                db.toggleFavorite(id, newFav)
                             }
                         }
                     },
                     onReread = { b ->
                         b.id?.let { id ->
+                            allBooks = allBooks.map {
+                                if (it.id == id) it.copy(currentPage = 0, readingProgress = 0.0, isCompleted = false) else it
+                            }
                             scope.launch(Dispatchers.IO) {
                                 db.updateBook(b.copy(currentPage = 0, readingProgress = 0.0, isCompleted = false))
-                                loadBooks()
                             }
                         }
                     }
                 )
 
                 1 -> FavoritesTab(
+                    gridState = favoritesGridState,
                     favorites = favoriteBooks,
                     onOpenBookDetail = { b -> b.id?.let(onOpenBookDetail) },
                     onEditBook = { b -> b.id?.let(onOpenEditBook) },
                     onDeleteBook = { b -> bookToDelete = b },
                     onToggleFavorite = { b ->
                         b.id?.let { id ->
+                            val newFav = !b.isFavorite
+                            allBooks = allBooks.map { if (it.id == id) it.copy(isFavorite = newFav) else it }
                             scope.launch(Dispatchers.IO) {
-                                db.toggleFavorite(id, !b.isFavorite)
-                                loadBooks()
+                                db.toggleFavorite(id, newFav)
                             }
                         }
                     }
                 )
 
                 2 -> StatsTab(
+                    listState = statsListState,
                     allBooks = allBooks,
                     dailyStats = dailyStats,
                     currentStreak = currentStreak,
@@ -468,6 +483,7 @@ fun HomeScreen(
 
 @Composable
 private fun LibraryTab(
+    gridState: LazyGridState,
     isLoading: Boolean,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
@@ -494,6 +510,7 @@ private fun LibraryTab(
     }
 
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(if (isGridView) 2 else 1),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -729,7 +746,11 @@ private fun LibraryTab(
                 }
             }
         } else {
-            items(filteredBooks, key = { it.id ?: it.fileName }) { book ->
+            items(
+                items = filteredBooks,
+                key = { it.id ?: it.fileName },
+                contentType = { if (isGridView) "book_grid" else "book_list" }
+            ) { book ->
                 if (isGridView) {
                     BookGridCard(
                         book = book,
@@ -754,6 +775,7 @@ private fun LibraryTab(
 
 @Composable
 private fun FavoritesTab(
+    gridState: LazyGridState,
     favorites: List<Book>,
     onOpenBookDetail: (Book) -> Unit,
     onEditBook: (Book) -> Unit,
@@ -771,13 +793,18 @@ private fun FavoritesTab(
         return
     }
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(2),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(favorites, key = { it.id ?: it.fileName }) { book ->
+        items(
+            items = favorites,
+            key = { it.id ?: it.fileName },
+            contentType = { "book_grid" }
+        ) { book ->
             BookGridCard(
                 book = book,
                 onClick = { onOpenBookDetail(book) },
@@ -791,16 +818,17 @@ private fun FavoritesTab(
 
 @Composable
 private fun StatsTab(
+    listState: LazyListState,
     allBooks: List<Book>,
     dailyStats: Map<String, Int>,
     currentStreak: Int,
     onOpenWrapped: (Int) -> Unit
 ) {
     val total = allBooks.size
-    val completed = allBooks.count { it.isCompleted }
-    val reading = allBooks.count { it.readingProgress > 0.0 && !it.isCompleted }
-    val unread = allBooks.count { it.readingProgress == 0.0 }
-    val totalSeconds = dailyStats.values.sum()
+    val completed = remember(allBooks) { allBooks.count { it.isCompleted } }
+    val reading = remember(allBooks) { allBooks.count { it.readingProgress > 0.0 && !it.isCompleted } }
+    val unread = remember(allBooks) { allBooks.count { it.readingProgress == 0.0 } }
+    val totalSeconds = remember(dailyStats) { dailyStats.values.sum() }
     val hours = totalSeconds / 3600
     val mins = (totalSeconds % 3600) / 60
     val currentYear = LocalDate.now().year
@@ -818,29 +846,30 @@ private fun StatsTab(
     }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        item {
+        item(key = "row_streak") {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatMiniCard("Streak", "$currentStreak days", Icons.Rounded.LocalFireDepartment, AppColors.Orange, Modifier.weight(1f))
                 StatMiniCard("Time Read", "${hours}h ${mins}m", Icons.Rounded.Timer, AppColors.Heatmap4, Modifier.weight(1f))
             }
         }
-        item {
+        item(key = "row_totals") {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatMiniCard("Total Books", "$total", Icons.Rounded.LibraryBooks, AppColors.TextPrimary, Modifier.weight(1f))
                 StatMiniCard("Completed", "$completed", Icons.Rounded.CheckCircle, AppColors.Green, Modifier.weight(1f))
             }
         }
-        item {
+        item(key = "row_progress") {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatMiniCard("Reading", "$reading", Icons.Rounded.MenuBook, AppColors.Yellow, Modifier.weight(1f))
                 StatMiniCard("Unread", "$unread", Icons.Rounded.BookmarkBorder, AppColors.TextSecondary, Modifier.weight(1f))
             }
         }
-        item {
+        item(key = "wrapped_card") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -872,10 +901,10 @@ private fun StatsTab(
                 }
             }
         }
-        item { ReadingHeatmap(dailyData = dailyStats) }
-        item { ReadingTrendChart(dailyData = dailyStats) }
+        item(key = "heatmap") { ReadingHeatmap(dailyData = dailyStats) }
+        item(key = "trend_chart") { ReadingTrendChart(dailyData = dailyStats) }
         if (genreCounts.isNotEmpty()) {
-            item {
+            item(key = "top_genres") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

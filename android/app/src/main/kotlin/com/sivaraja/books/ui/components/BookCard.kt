@@ -1,6 +1,7 @@
 package com.sivaraja.books.ui.components
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -26,8 +28,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sivaraja.books.data.model.Book
 import com.sivaraja.books.ui.theme.AppColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
+
+private object CoverImageCache {
+    private val cache = LruCache<String, ImageBitmap>(64)
+
+    fun get(path: String): ImageBitmap? = cache.get(path)
+
+    fun put(path: String, bmp: ImageBitmap) {
+        cache.put(path, bmp)
+    }
+}
 
 private val coverGradients = listOf(
     listOf(Color(0xFF1F242D), Color(0xFF101318)),
@@ -42,15 +56,35 @@ fun BookCoverImage(
     book: Book,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(book.coverImagePath) {
-        book.coverImagePath?.let { path ->
-            val f = File(path)
-            if (f.exists()) BitmapFactory.decodeFile(path)?.asImageBitmap() else null
+    val path = book.coverImagePath
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = if (path != null) CoverImageCache.get(path) else null,
+        key1 = path
+    ) {
+        if (path == null) {
+            value = null
+            return@produceState
         }
+        val cached = CoverImageCache.get(path)
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching {
+                val f = File(path)
+                if (f.exists()) BitmapFactory.decodeFile(path)?.asImageBitmap() else null
+            }.getOrNull()
+        }
+        if (decoded != null) {
+            CoverImageCache.put(path, decoded)
+        }
+        value = decoded
     }
-    if (bitmap != null) {
+    val bmp = bitmap
+    if (bmp != null) {
         Image(
-            bitmap = bitmap,
+            bitmap = bmp,
             contentDescription = book.title,
             contentScale = ContentScale.Crop,
             modifier = modifier

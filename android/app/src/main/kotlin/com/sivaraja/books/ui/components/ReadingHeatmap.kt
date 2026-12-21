@@ -1,7 +1,8 @@
 package com.sivaraja.books.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,7 +17,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -155,29 +161,44 @@ fun ReadingHeatmap(dailyData: Map<String, Int>) {
                     }
                 }
 
-                // Grid cells (uniform 12.dp columns, 3.dp gap)
-                Row(horizontalArrangement = Arrangement.spacedBy(cellGap)) {
-                    columns.forEach { week ->
-                        Column(
-                            modifier = Modifier.width(cellSize),
-                            verticalArrangement = Arrangement.spacedBy(cellGap)
-                        ) {
-                            week.forEach { day ->
-                                if (day == null) {
-                                    Box(modifier = Modifier.size(cellSize))
-                                } else {
-                                    val key = day.toString()
-                                    val secs = dailyData[key]
-                                    Box(
-                                        modifier = Modifier
-                                            .size(cellSize)
-                                            .clip(RoundedCornerShape(3.dp))
-                                            .background(colorFor(secs))
-                                            .clickable {
-                                                selectedTooltip = "$key • ${formatDuration(secs)}"
-                                            }
-                                    )
-                                }
+                // Grid cells drawn in a single Canvas for smooth 120Hz scrolling
+                val density = LocalDensity.current
+                val cellSizePx = with(density) { cellSize.toPx() }
+                val cellGapPx = with(density) { cellGap.toPx() }
+                val colStepPx = cellSizePx + cellGapPx
+                val gridWidth = colStep * columns.size
+                val gridHeight = cellSize * 7 + cellGap * 6
+
+                Canvas(
+                    modifier = Modifier
+                        .width(gridWidth)
+                        .height(gridHeight)
+                        .pointerInput(columns, dailyData) {
+                            detectTapGestures { pos ->
+                                val colIdx = (pos.x / colStepPx).toInt()
+                                val rowIdx = (pos.y / colStepPx).toInt()
+                                val week = columns.getOrNull(colIdx) ?: return@detectTapGestures
+                                val day = week.getOrNull(rowIdx) ?: return@detectTapGestures
+                                val key = day.toString()
+                                val secs = dailyData[key]
+                                selectedTooltip = "$key • ${formatDuration(secs)}"
+                            }
+                        }
+                ) {
+                    val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    val sz = Size(cellSizePx, cellSizePx)
+                    columns.forEachIndexed { colIdx, week ->
+                        val x = colIdx * colStepPx
+                        week.forEachIndexed { rowIdx, day ->
+                            if (day != null) {
+                                val y = rowIdx * colStepPx
+                                val secs = dailyData[day.toString()]
+                                drawRoundRect(
+                                    color = colorFor(secs),
+                                    topLeft = Offset(x, y),
+                                    size = sz,
+                                    cornerRadius = corner
+                                )
                             }
                         }
                     }

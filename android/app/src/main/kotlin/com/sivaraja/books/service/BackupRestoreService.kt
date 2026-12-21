@@ -47,6 +47,7 @@ class BackupRestoreService(private val context: Context) {
         val supported = setOf("pdf", "epub", "txt")
 
         dir.walkTopDown()
+            .onEnter { it.name != ".covers" }
             .filter { it.isFile && it.extension.lowercase() in supported }
             .forEach { file ->
                 val fileName = file.name
