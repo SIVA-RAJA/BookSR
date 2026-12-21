@@ -56,11 +56,11 @@ object AppConstants {
     val supportedExtensions = listOf("pdf", "epub", "txt")
 
     val sortOptions = listOf(
+        "Last Read",
         "Recently Added",
         "Title A-Z",
         "Title Z-A",
-        "Author A-Z",
-        "Last Read"
+        "Author A-Z"
     )
 }
 

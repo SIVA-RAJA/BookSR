@@ -21,14 +21,21 @@ class WeeklyLibraryScanWorker(
 
     override suspend fun doWork(): Result {
         return try {
-            val folderPath = BackgroundScanService.getSavedFolderPath(applicationContext)
-            if (folderPath.isNullOrEmpty()) return Result.success()
-
             val service = BackupRestoreService(applicationContext)
-            val result = service.scanLibraryFolder(folderPath)
-            if (result.added > 0) {
-                service.backup()
+            val savedFolder = BackgroundScanService.getSavedFolderPath(applicationContext)
+            val scanFolder = when {
+                !savedFolder.isNullOrEmpty() -> savedFolder
+                java.io.File(BackupRestoreService.DEFAULT_LIBRARY_FOLDER).isDirectory ->
+                    BackupRestoreService.DEFAULT_LIBRARY_FOLDER
+                else -> null
             }
+
+            if (!scanFolder.isNullOrEmpty()) {
+                runCatching { service.scanLibraryFolder(scanFolder) }
+            }
+
+            // Always run weekly backup so reading progress, streaks, and favorites stay backed up
+            runCatching { service.backup() }
             Result.success()
         } catch (_: Exception) {
             Result.success()
@@ -51,6 +58,24 @@ object BackgroundScanService {
     fun getSavedFolderPath(context: Context): String? {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_FOLDER_PATH, null)
+    }
+
+    fun ensureWeeklyScheduled(context: Context) {
+        val delayMillis = delayUntilNextSundayMidnightMillis()
+        val request = PeriodicWorkRequestBuilder<WeeklyLibraryScanWorker>(7, TimeUnit.DAYS)
+            .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
+                    .build()
+            )
+            .build()
+
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            WEEKLY_SCAN_WORK,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
     }
 
     fun scheduleWeeklyScan(context: Context, folderPath: String) {

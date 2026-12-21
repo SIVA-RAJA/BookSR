@@ -298,7 +298,7 @@ class DBHelper private constructor(context: Context) :
             "Title A-Z" -> "title ASC"
             "Title Z-A" -> "title DESC"
             "Author A-Z" -> "author ASC"
-            "Last Read" -> "lastRead DESC"
+            "Last Read" -> "COALESCE(lastRead, '') DESC, dateAdded DESC"
             else -> "dateAdded DESC"
         }
         val list = mutableListOf<Book>()
