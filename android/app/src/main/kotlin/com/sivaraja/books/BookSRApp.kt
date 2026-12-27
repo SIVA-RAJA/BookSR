@@ -14,9 +14,9 @@ class BookSRApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        PDFBoxResourceLoader.init(applicationContext)
-        BackgroundScanService.ensureWeeklyScheduled(applicationContext)
         appScope.launch {
+            runCatching { PDFBoxResourceLoader.init(applicationContext) }
+            runCatching { BackgroundScanService.ensureWeeklyScheduled(applicationContext) }
             runCatching {
                 TranslationService.instance.ensureBundledModelInstalled(applicationContext)
             }

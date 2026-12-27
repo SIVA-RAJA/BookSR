@@ -7,7 +7,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FormatQuote
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -24,50 +23,90 @@ import androidx.compose.ui.unit.sp
 import com.sivaraja.books.ui.theme.AppColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.random.Random
+
+private const val DEFAULT_QUOTE_TEXT = "A room without books is like a body without a soul."
+private const val DEFAULT_QUOTE_AUTHOR = "Marcus Tullius Cicero"
+
+private fun pickRandomQuoteFast(context: Context): Pair<String, String> {
+    return try {
+        context.assets.open("quotes.json").bufferedReader().use { reader ->
+            // Seek to a random byte/char offset to avoid parsing the entire ~920 KB JSON array.
+            val approxChars = 900_000L
+            val skipChars = Random.nextLong(0L, approxChars - 4_096L)
+            if (skipChars > 0L) {
+                var remaining = skipChars
+                while (remaining > 0L) {
+                    val skipped = reader.skip(remaining)
+                    if (skipped <= 0L) break
+                    remaining -= skipped
+                }
+            }
+
+            // Read forward until the start of the next JSON object '{', then collect until '}'.
+            val sb = StringBuilder()
+            var insideObject = false
+            var lineCount = 0
+            while (lineCount < 200) {
+                val line = reader.readLine() ?: break
+                lineCount++
+                val trimmed = line.trim()
+                if (!insideObject) {
+                    if (trimmed.startsWith("{")) {
+                        insideObject = true
+                        sb.append(trimmed)
+                        if (trimmed.endsWith("}") || trimmed.endsWith("},")) break
+                    }
+                } else {
+                    sb.append('\n').append(trimmed)
+                    if (trimmed == "}" || trimmed == "},") break
+                }
+            }
+
+            val raw = sb.toString().trimEnd(',')
+            if (raw.startsWith("{") && raw.endsWith("}")) {
+                val obj = JSONObject(raw)
+                val text = obj.optString("quoteText", DEFAULT_QUOTE_TEXT).ifBlank { DEFAULT_QUOTE_TEXT }
+                val author = obj.optString("quoteAuthor", DEFAULT_QUOTE_AUTHOR).trim().ifEmpty { "Unknown" }
+                text to author
+            } else {
+                DEFAULT_QUOTE_TEXT to DEFAULT_QUOTE_AUTHOR
+            }
+        }
+    } catch (_: Exception) {
+        DEFAULT_QUOTE_TEXT to DEFAULT_QUOTE_AUTHOR
+    }
+}
 
 @Composable
 fun QuoteScreen(onContinue: () -> Unit) {
     val context = LocalContext.current
-    var isLoading by remember { mutableStateOf(true) }
-    var quoteText by remember { mutableStateOf("") }
-    var quoteAuthor by remember { mutableStateOf("") }
+    val initialQuote = remember {
+        val prefs = context.getSharedPreferences("booksr_prefs", Context.MODE_PRIVATE)
+        val cachedText = prefs.getString("nextQuoteText", null)
+        val cachedAuthor = prefs.getString("nextQuoteAuthor", null)
+        if (!cachedText.isNullOrBlank()) {
+            cachedText to (cachedAuthor ?: DEFAULT_QUOTE_AUTHOR)
+        } else {
+            DEFAULT_QUOTE_TEXT to DEFAULT_QUOTE_AUTHOR
+        }
+    }
 
+    // Pre-cache a fresh random quote in the background for the next app launch.
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            try {
-                val jsonString = context.assets.open("quotes.json").bufferedReader().use { it.readText() }
-                val jsonList = JSONArray(jsonString)
-                val prefs = context.getSharedPreferences("booksr_prefs", Context.MODE_PRIVATE)
-                val lastIdx = prefs.getInt("lastQuoteIndex", -1)
-                var nextIdx: Int
-                do {
-                    nextIdx = (System.nanoTime() % jsonList.length()).toInt().let { if (it < 0) -it else it }
-                } while (nextIdx == lastIdx && jsonList.length() > 1)
-                prefs.edit().putInt("lastQuoteIndex", nextIdx).apply()
-
-                val obj = jsonList.getJSONObject(nextIdx)
-                quoteText = obj.optString("quoteText", "A room without books is like a body without a soul.")
-                val author = obj.optString("quoteAuthor", "Marcus Tullius Cicero").trim()
-                quoteAuthor = author.ifEmpty { "Unknown" }
-            } catch (e: Exception) {
-                quoteText = "A room without books is like a body without a soul."
-                quoteAuthor = "Marcus Tullius Cicero"
-            } finally {
-                isLoading = false
-            }
+            val (nextText, nextAuthor) = pickRandomQuoteFast(context)
+            context.getSharedPreferences("booksr_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("nextQuoteText", nextText)
+                .putString("nextQuoteAuthor", nextAuthor)
+                .apply()
         }
     }
 
-    if (isLoading) {
-        Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator(color = AppColors.TextSecondary)
-        }
-        return
-    }
+    val quoteText = initialQuote.first
+    val quoteAuthor = initialQuote.second
 
     Box(
         modifier = Modifier
