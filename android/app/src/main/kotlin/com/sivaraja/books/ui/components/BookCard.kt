@@ -185,6 +185,25 @@ fun BookGridCard(
                         modifier = Modifier.size(16.dp)
                     )
                 }
+
+                if (book.isCompleted) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .border(1.dp, AppColors.Green.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "COMPLETED",
+                            color = AppColors.Green,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             Column(modifier = Modifier.padding(10.dp)) {
@@ -318,9 +337,10 @@ fun BookListTile(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${(book.readingProgress * 100).toInt()}%",
-                        color = AppColors.TextSecondary,
-                        fontSize = 10.sp
+                        text = if (book.isCompleted) "Completed" else "${(book.readingProgress * 100).toInt()}%",
+                        color = if (book.isCompleted) AppColors.Green else AppColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = if (book.isCompleted) FontWeight.SemiBold else FontWeight.Normal
                     )
                 }
             }

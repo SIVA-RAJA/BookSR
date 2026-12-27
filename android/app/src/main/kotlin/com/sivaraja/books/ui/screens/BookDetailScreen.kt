@@ -121,11 +121,13 @@ fun BookDetailScreen(
             Spacer(Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text(b.genre, color = AppColors.TextPrimary, fontSize = 12.sp) },
-                    colors = AssistChipDefaults.assistChipColors(containerColor = AppColors.Surface2)
-                )
+                if (b.genre.isNotBlank()) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(b.genre, color = AppColors.TextPrimary, fontSize = 12.sp) },
+                        colors = AssistChipDefaults.assistChipColors(containerColor = AppColors.Surface2)
+                    )
+                }
                 AssistChip(
                     onClick = {},
                     label = { Text(b.fileType.uppercase(), color = AppColors.TextSecondary, fontSize = 12.sp) },

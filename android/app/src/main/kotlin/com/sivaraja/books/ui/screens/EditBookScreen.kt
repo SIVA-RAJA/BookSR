@@ -52,7 +52,12 @@ fun EditBookScreen(
     var original by remember { mutableStateOf<Book?>(null) }
     var title by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
-    var selectedGenres by remember { mutableStateOf<Set<String>>(setOf("Other")) }
+    var selectedGenres by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var availableGenres by remember {
+        mutableStateOf(AppConstants.getGenres(context, includeAll = false))
+    }
+    var showAddGenreDialog by remember { mutableStateOf(false) }
+    var newGenreInput by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
     var coverPath by remember { mutableStateOf<String?>(null) }
@@ -65,11 +70,16 @@ fun EditBookScreen(
             original = loaded
             title = loaded.title
             author = loaded.author
-            selectedGenres = loaded.genre.split(",")
+            val parsedGenres = loaded.genre.split(",")
                 .map { it.trim() }
-                .filter { it.isNotEmpty() }
+                .filter { it.isNotEmpty() && !it.equals("Other", ignoreCase = true) }
                 .toSet()
-                .ifEmpty { setOf("Other") }
+            selectedGenres = parsedGenres
+            availableGenres = AppConstants.getGenres(
+                context = context,
+                includeAll = false,
+                extraGenres = parsedGenres
+            )
             description = loaded.description ?: ""
             tags = loaded.tags ?: ""
             coverPath = loaded.coverImagePath
@@ -212,7 +222,7 @@ fun EditBookScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                AppConstants.genres.filter { it != "All" }.forEach { g ->
+                availableGenres.forEach { g ->
                     val selected = g in selectedGenres
                     FilterChip(
                         selected = selected,
@@ -232,6 +242,28 @@ fun EditBookScreen(
                         )
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        newGenreInput = ""
+                        showAddGenreDialog = true
+                    },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = "Add genre",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add", fontSize = 12.sp)
+                        }
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = AppColors.Surface3,
+                        labelColor = AppColors.TextPrimary
+                    )
+                )
             }
 
             OutlinedTextField(
@@ -267,7 +299,7 @@ fun EditBookScreen(
                                 b.copy(
                                     title = title.trim().ifEmpty { b.title },
                                     author = author.trim().ifEmpty { "Unknown" },
-                                    genre = genreString.ifEmpty { "Other" },
+                                    genre = genreString,
                                     description = description.trim().ifEmpty { null },
                                     tags = tags.trim().ifEmpty { null },
                                     coverImagePath = coverPath,
@@ -291,5 +323,45 @@ fun EditBookScreen(
                 Text("Save Changes", fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+
+    if (showAddGenreDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddGenreDialog = false },
+            containerColor = AppColors.Surface2,
+            title = { Text("Add Genre", color = AppColors.TextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = newGenreInput,
+                    onValueChange = { newGenreInput = it },
+                    label = { Text("Genre name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val added = AppConstants.addCustomGenre(context, newGenreInput)
+                        if (added != null) {
+                            availableGenres = AppConstants.getGenres(
+                                context = context,
+                                includeAll = false,
+                                extraGenres = selectedGenres + added
+                            )
+                            selectedGenres = selectedGenres + added
+                        }
+                        showAddGenreDialog = false
+                    }
+                ) {
+                    Text("Add", color = AppColors.TextPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddGenreDialog = false }) {
+                    Text("Cancel", color = AppColors.TextSecondary)
+                }
+            }
+        )
     }
 }
