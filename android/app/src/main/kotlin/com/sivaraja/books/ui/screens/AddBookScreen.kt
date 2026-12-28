@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -49,7 +50,12 @@ fun AddBookScreen(
     var coverPath by remember { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
-    var selectedGenres by remember { mutableStateOf<Set<String>>(setOf("Other")) }
+    var selectedGenres by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var availableGenres by remember {
+        mutableStateOf(AppConstants.getGenres(context, includeAll = false))
+    }
+    var showAddGenreDialog by remember { mutableStateOf(false) }
+    var newGenreInput by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
@@ -155,7 +161,7 @@ fun AddBookScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                AppConstants.genres.filter { it != "All" }.forEach { g ->
+                availableGenres.forEach { g ->
                     val selected = g in selectedGenres
                     FilterChip(
                         selected = selected,
@@ -175,6 +181,28 @@ fun AddBookScreen(
                         )
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        newGenreInput = ""
+                        showAddGenreDialog = true
+                    },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = "Add genre",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add", fontSize = 12.sp)
+                        }
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = AppColors.Surface3,
+                        labelColor = AppColors.TextPrimary
+                    )
+                )
             }
 
             OutlinedTextField(
@@ -212,7 +240,7 @@ fun AddBookScreen(
                                 fileName = fn,
                                 title = title.trim().ifEmpty { fn },
                                 author = author.trim().ifEmpty { "Unknown" },
-                                genre = selectedGenres.joinToString(", ").ifEmpty { "Other" },
+                                genre = selectedGenres.joinToString(", "),
                                 filePath = fp,
                                 fileType = fileType,
                                 coverImagePath = coverPath,
@@ -243,6 +271,46 @@ fun AddBookScreen(
                 }
             }
         }
+    }
+
+    if (showAddGenreDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddGenreDialog = false },
+            containerColor = AppColors.Surface2,
+            title = { Text("Add Genre", color = AppColors.TextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = newGenreInput,
+                    onValueChange = { newGenreInput = it },
+                    label = { Text("Genre name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val added = AppConstants.addCustomGenre(context, newGenreInput)
+                        if (added != null) {
+                            availableGenres = AppConstants.getGenres(
+                                context = context,
+                                includeAll = false,
+                                extraGenres = selectedGenres + added
+                            )
+                            selectedGenres = selectedGenres + added
+                        }
+                        showAddGenreDialog = false
+                    }
+                ) {
+                    Text("Add", color = AppColors.TextPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddGenreDialog = false }) {
+                    Text("Cancel", color = AppColors.TextSecondary)
+                }
+            }
+        )
     }
 }
 

@@ -88,7 +88,7 @@ class BackupRestoreService(private val context: Context) {
                         fileName = fileName,
                         title = title,
                         author = "Unknown",
-                        genre = "Other",
+                        genre = "",
                         filePath = file.absolutePath,
                         fileType = fileType,
                         coverImagePath = coverPath,

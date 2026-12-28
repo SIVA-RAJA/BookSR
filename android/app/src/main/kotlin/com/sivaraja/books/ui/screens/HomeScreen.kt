@@ -5,6 +5,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -134,7 +135,7 @@ fun HomeScreen(
     val filteredBooks = remember(allBooks, searchQuery, selectedGenre) {
         allBooks.filter { book ->
             val bookGenres = book.genre.split(",").map { it.trim() }
-            !book.isCompleted &&
+            (searchQuery.isNotBlank() || !book.isCompleted) &&
                 (selectedGenre == "All" || bookGenres.any { it.equals(selectedGenre, ignoreCase = true) }) &&
                 (searchQuery.isBlank() ||
                     book.title.contains(searchQuery, ignoreCase = true) ||
@@ -344,12 +345,17 @@ fun HomeScreen(
                 .padding(padding)
         ) {
             when (currentNavIndex) {
-                0 -> LibraryTab(
-                    gridState = libraryGridState,
-                    isLoading = isLoading,
-                    searchQuery = searchQuery,
-                    onSearchChange = { searchQuery = it },
-                    selectedGenre = selectedGenre,
+                0 -> {
+                    val genreOptions = remember(allBooks, refreshSignal) {
+                        AppConstants.getGenres(context, includeAll = true)
+                    }
+                    LibraryTab(
+                        gridState = libraryGridState,
+                        isLoading = isLoading,
+                        searchQuery = searchQuery,
+                        onSearchChange = { searchQuery = it },
+                        genreOptions = genreOptions,
+                        selectedGenre = selectedGenre,
                     onSelectGenre = { selectedGenre = it },
                     isGridView = isGridView,
                     onToggleView = { isGridView = !isGridView },
@@ -380,7 +386,8 @@ fun HomeScreen(
                             }
                         }
                     }
-                )
+                    )
+                }
 
                 1 -> FavoritesTab(
                     gridState = favoritesGridState,
@@ -487,6 +494,7 @@ private fun LibraryTab(
     isLoading: Boolean,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
+    genreOptions: List<String>,
     selectedGenre: String,
     onSelectGenre: (String) -> Unit,
     isGridView: Boolean,
@@ -585,7 +593,7 @@ private fun LibraryTab(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AppConstants.genres.forEach { genre ->
+                    genreOptions.forEach { genre ->
                         val selected = genre == selectedGenre
                         Box(
                             modifier = Modifier
@@ -605,6 +613,63 @@ private fun LibraryTab(
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
+                        }
+                    }
+                }
+
+                // Completed Books (collapsible dropdown, above Currently Reading)
+                if (completedBooks.isNotEmpty() && searchQuery.isEmpty() && selectedGenre == "All") {
+                    var showCompletedDropdown by remember { mutableStateOf(false) }
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(AppColors.Surface2)
+                            .border(1.dp, AppColors.Border, RoundedCornerShape(14.dp))
+                            .clickable { showCompletedDropdown = !showCompletedDropdown }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = AppColors.Green,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Completed Books (${completedBooks.size})",
+                                color = AppColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showCompletedDropdown) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (showCompletedDropdown) "Collapse" else "Expand",
+                            tint = AppColors.TextSecondary
+                        )
+                    }
+                    AnimatedVisibility(visible = showCompletedDropdown) {
+                        LazyRow(
+                            modifier = Modifier.padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(completedBooks, key = { "done_${it.id ?: it.fileName}" }) { book ->
+                                Box(modifier = Modifier.width(130.dp)) {
+                                    BookGridCard(
+                                        book = book,
+                                        onClick = { onOpenBookDetail(book) },
+                                        onEdit = { onEditBook(book) },
+                                        onDelete = { onDeleteBook(book) },
+                                        onToggleFavorite = { onToggleFavorite(book) },
+                                        onReread = { onReread(book) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -664,32 +729,6 @@ private fun LibraryTab(
                                         trackColor = AppColors.Surface3
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Completed Books
-                if (completedBooks.isNotEmpty() && searchQuery.isEmpty() && selectedGenre == "All") {
-                    Spacer(Modifier.height(18.dp))
-                    Text(
-                        text = "Completed Books (${completedBooks.size})",
-                        color = AppColors.TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(completedBooks, key = { "done_${it.id ?: it.fileName}" }) { book ->
-                            Box(modifier = Modifier.width(130.dp)) {
-                                BookGridCard(
-                                    book = book,
-                                    onClick = { onOpenBookDetail(book) },
-                                    onEdit = { onEditBook(book) },
-                                    onDelete = { onDeleteBook(book) },
-                                    onToggleFavorite = { onToggleFavorite(book) },
-                                    onReread = { onReread(book) }
-                                )
                             }
                         }
                     }

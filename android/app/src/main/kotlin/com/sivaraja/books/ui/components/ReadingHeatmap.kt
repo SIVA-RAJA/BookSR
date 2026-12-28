@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,7 +42,7 @@ fun ReadingHeatmap(dailyData: Map<String, Int>) {
     }
 
     val columns = remember(selectedYear) { buildWeekColumns(selectedYear) }
-    val monthMarkers = remember(columns) { buildMonthMarkers(columns) }
+    val monthCenters = remember(columns) { buildMonthCenters(columns) }
 
     fun colorFor(seconds: Int?): Color {
         if (seconds == null || seconds == 0) return AppColors.Heatmap0
@@ -141,23 +142,33 @@ fun ReadingHeatmap(dailyData: Map<String, Int>) {
                     .weight(1f)
                     .horizontalScroll(scrollState)
             ) {
-                // Month label row (extra right padding so "Dec" is never clipped)
-                val totalGridWidth = colStep * columns.size + 16.dp
+                // Month label row centered over each month's cells
+                val labelBoxWidth = 36.dp
+                val totalGridWidth = colStep * columns.size + 12.dp
                 Box(
                     modifier = Modifier
                         .width(totalGridWidth)
                         .height(18.dp)
                 ) {
-                    monthMarkers.forEach { (colIdx, label) ->
-                        Text(
-                            text = label,
-                            color = AppColors.TextMuted,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Visible,
-                            modifier = Modifier.offset(x = colStep * colIdx)
-                        )
+                    monthCenters.forEach { (avgCol, label) ->
+                        val centerX = colStep * avgCol + cellSize / 2
+                        val offsetX = (centerX - labelBoxWidth / 2).coerceAtLeast(0.dp)
+                        Box(
+                            modifier = Modifier
+                                .offset(x = offsetX)
+                                .width(labelBoxWidth),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = AppColors.TextMuted,
+                                fontSize = 9.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
+                            )
+                        }
                     }
                 }
 
@@ -236,19 +247,28 @@ private fun buildWeekColumns(year: Int): List<List<LocalDate?>> {
     return columns
 }
 
-private fun buildMonthMarkers(columns: List<List<LocalDate?>>): List<Pair<Int, String>> {
+private fun buildMonthCenters(columns: List<List<LocalDate?>>): List<Pair<Float, String>> {
     val abbr = listOf("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-    val markers = mutableListOf<Pair<Int, String>>()
-    var lastMonth: Int? = null
-    columns.forEachIndexed { w, week ->
-        // Find the first day in this column belonging to a new month
+    val colSumByMonth = IntArray(13)
+    val dayCountByMonth = IntArray(13)
+
+    columns.forEachIndexed { colIdx, week ->
         for (day in week) {
-            if (day != null && day.monthValue != lastMonth) {
-                markers.add(w to abbr[day.monthValue])
-                lastMonth = day.monthValue
-                break
+            if (day != null) {
+                val m = day.monthValue
+                colSumByMonth[m] += colIdx
+                dayCountByMonth[m] += 1
             }
         }
     }
-    return markers
+
+    val centers = mutableListOf<Pair<Float, String>>()
+    for (m in 1..12) {
+        val count = dayCountByMonth[m]
+        if (count > 0) {
+            val avgCol = colSumByMonth[m].toFloat() / count.toFloat()
+            centers.add(avgCol to abbr[m])
+        }
+    }
+    return centers
 }
